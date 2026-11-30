@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { supabase } from "@/lib/supabase";
 import { CandidateCategory, Instructor, Lang, RoleType } from "@/lib/plmr4u-types";
 
 interface LoginPanelProps {
@@ -10,7 +11,8 @@ interface LoginPanelProps {
     role: RoleType,
     instructorId?: string | null,
     category?: CandidateCategory,
-    candidateLabel?: string
+    candidateLabel?: string,
+    candidateUserId?: string | null
   ) => void;
   clearLoginError?: () => void;
 }
@@ -54,6 +56,7 @@ export function LoginPanel({
   const [instructorIcInput, setInstructorIcInput] = useState("");
   const [instructorPasswordInput, setInstructorPasswordInput] = useState("");
 
+  const [submittingCandidate, setSubmittingCandidate] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   function resetError() {
@@ -63,7 +66,83 @@ export function LoginPanel({
     }
   }
 
-  function handlePlmrCandidateLogin(e: React.FormEvent) {
+  async function syncCandidateToSupabase(params: {
+    rawIc: string;
+    fullNameVal?: string;
+    nicknameVal?: string;
+    phoneVal?: string;
+    emergencyPhoneVal?: string;
+    ldlStartDateVal?: string;
+    candidateTypeVal: "STANDARD" | "PARTNER";
+  }): Promise<{ id: string | null; errorText: string | null }> {
+    const cleanIc = params.rawIc.trim();
+    const digitsOnly = cleanIc.replace(/[^0-9]/g, "");
+    const lookupKey = digitsOnly || cleanIc;
+
+    const { data: existingRows, error: findErr } = await supabase
+      .from("users")
+      .select("id, ic_number, full_name, phone")
+      .or(`ic_number.eq.${cleanIc},ic_number.eq.${lookupKey}`)
+      .limit(1);
+
+    if (findErr) {
+      return {
+        id: null,
+        errorText: isBm
+          ? `Gagal menyemak rekod calon di Supabase: ${findErr.message}`
+          : `Failed to check candidate record in Supabase: ${findErr.message}`,
+      };
+    }
+
+    if (existingRows && existingRows.length > 0) {
+      const existing = existingRows[0];
+      const updates: Record<string, string | null> = {};
+      if (params.fullNameVal?.trim()) updates.full_name = params.fullNameVal.trim().toUpperCase();
+      if (params.nicknameVal?.trim()) updates.nickname = params.nicknameVal.trim();
+      if (params.phoneVal?.trim()) updates.phone = params.phoneVal.trim();
+      if (params.emergencyPhoneVal?.trim())
+        updates.emergency_phone = params.emergencyPhoneVal.trim();
+      if (params.ldlStartDateVal?.trim()) updates.ldl_start_date = params.ldlStartDateVal.trim();
+
+      if (Object.keys(updates).length > 0) {
+        await supabase.from("users").update(updates).eq("id", existing.id);
+      }
+
+      return { id: existing.id, errorText: null };
+    }
+
+    const derivedName =
+      params.fullNameVal?.trim().toUpperCase() || `CALON ${lookupKey}`;
+
+    const { data: insertedRows, error: insertErr } = await supabase
+      .from("users")
+      .insert({
+        ic_number: lookupKey,
+        full_name: derivedName,
+        nickname: params.nicknameVal?.trim() || null,
+        phone: params.phoneVal?.trim() || null,
+        emergency_phone: params.emergencyPhoneVal?.trim() || null,
+        ldl_start_date: params.ldlStartDateVal?.trim() || null,
+        role: "CANDIDATE",
+        candidate_type: params.candidateTypeVal,
+        preferred_lang: lang,
+      })
+      .select("id")
+      .single();
+
+    if (insertErr || !insertedRows) {
+      return {
+        id: null,
+        errorText: isBm
+          ? `Gagal mendaftarkan calon ke Supabase: ${insertErr?.message || "Ralat tidak diketahui"}`
+          : `Failed to register candidate in Supabase: ${insertErr?.message || "Unknown error"}`,
+      };
+    }
+
+    return { id: insertedRows.id, errorText: null };
+  }
+
+  async function handlePlmrCandidateLogin(e: React.FormEvent) {
     e.preventDefault();
     resetError();
 
@@ -90,15 +169,32 @@ export function LoginPanel({
       return;
     }
 
+    setSubmittingCandidate(true);
+    const synced = await syncCandidateToSupabase({
+      rawIc: icNumber,
+      fullNameVal: fullName,
+      nicknameVal: shortName,
+      phoneVal: phone,
+      emergencyPhoneVal: emergencyPhone,
+      ldlStartDateVal: lpdDate,
+      candidateTypeVal: "STANDARD",
+    });
+    setSubmittingCandidate(false);
+
+    if (synced.errorText) {
+      setErrorMsg(synced.errorText);
+      return;
+    }
+
     const label =
       candidateType === "NEW"
         ? `${fullName.trim().toUpperCase()} (${icNumber.trim()}) • Calon Baru PLMR`
         : `${icNumber.trim()} • Calon Sedia Ada PLMR`;
 
-    onAuthenticated("CANDIDATE", null, "STANDARD", label);
+    onAuthenticated("CANDIDATE", null, "STANDARD", label, synced.id);
   }
 
-  function handlePartnerCandidateLogin(e: React.FormEvent) {
+  async function handlePartnerCandidateLogin(e: React.FormEvent) {
     e.preventDefault();
     resetError();
 
@@ -133,12 +229,28 @@ export function LoginPanel({
       return;
     }
 
+    setSubmittingCandidate(true);
+    const synced = await syncCandidateToSupabase({
+      rawIc: partnerCode,
+      fullNameVal: partnerFullName,
+      nicknameVal: partnerShortName,
+      phoneVal: partnerPhone,
+      emergencyPhoneVal: partnerEmergencyPhone,
+      candidateTypeVal: "PARTNER",
+    });
+    setSubmittingCandidate(false);
+
+    if (synced.errorText) {
+      setErrorMsg(synced.errorText);
+      return;
+    }
+
     const label =
       partnerCandidateType === "NEW"
         ? `${partnerFullName.trim().toUpperCase()} (${partnerCode.trim()}) • Calon Baru Rakan Niaga`
         : `${partnerCode.trim()} • Calon Sedia Ada Rakan Niaga`;
 
-    onAuthenticated("CANDIDATE", null, "PARTNER", label);
+    onAuthenticated("CANDIDATE", null, "PARTNER", label, synced.id);
   }
 
   function handleStaffLogin(e: React.FormEvent) {
@@ -149,12 +261,12 @@ export function LoginPanel({
     const passTrim = staffPasswordInput.trim();
 
     if (idUpper === "ADMIN1" && passTrim === "ADMIN1") {
-      onAuthenticated("ADMIN1", null, "STANDARD", "ADMIN1");
+      onAuthenticated("ADMIN1", null, "STANDARD", "ADMIN1", null);
       return;
     }
 
     if (idUpper === "SUPERADMIN" && passTrim === "ADMINPASS") {
-      onAuthenticated("SUPERADMIN", null, "STANDARD", "SUPERADMIN");
+      onAuthenticated("SUPERADMIN", null, "STANDARD", "SUPERADMIN", null);
       return;
     }
 
@@ -198,7 +310,8 @@ export function LoginPanel({
       "INSTRUCTOR",
       matched ? matched.id : null,
       "STANDARD",
-      matched ? matched.display_name : `Pengajar (${cleanIc})`
+      matched ? matched.display_name : `Pengajar (${cleanIc})`,
+      null
     );
   }
 
@@ -419,9 +532,16 @@ export function LoginPanel({
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-indigo-700"
+              disabled={submittingCandidate}
+              className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
-              {isBm ? "Masuk Portal Calon PLMR" : "Enter PLMR Candidate Portal"}
+              {submittingCandidate
+                ? isBm
+                  ? "Menyimpan rekod calon..."
+                  : "Saving candidate record..."
+                : isBm
+                ? "Masuk Portal Calon PLMR"
+                : "Enter PLMR Candidate Portal"}
             </button>
           </form>
         )}
@@ -545,9 +665,16 @@ export function LoginPanel({
 
             <button
               type="submit"
-              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
+              disabled={submittingCandidate}
+              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
-              {isBm ? "Masuk Portal Calon Rakan Niaga" : "Enter Partner Candidate Portal"}
+              {submittingCandidate
+                ? isBm
+                  ? "Menyimpan rekod calon..."
+                  : "Saving candidate record..."
+                : isBm
+                ? "Masuk Portal Calon Rakan Niaga"
+                : "Enter Partner Candidate Portal"}
             </button>
           </form>
         )}

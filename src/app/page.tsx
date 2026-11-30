@@ -25,6 +25,14 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
+interface ImpersonatedCandidateInfo {
+  id: string;
+  ic_number: string;
+  full_name: string;
+  phone: string | null;
+  candidate_type: string | null;
+}
+
 export default function HomePage() {
   const [lang, setLang] = useState<Lang>("BM");
   const [role, setRole] = useState<RoleType>("GUEST");
@@ -41,6 +49,13 @@ export default function HomePage() {
   const [enrollmentId, setEnrollmentId] = useState("");
   const [candidateId, setCandidateId] = useState("");
 
+  // State khusus untuk Admin1 / Superadmin buka portal calon ikut No. IC
+  const [searchIcInput, setSearchIcInput] = useState("");
+  const [searchingCandidate, setSearchingCandidate] = useState(false);
+  const [searchCandidateError, setSearchCandidateError] = useState<string | null>(null);
+  const [impersonatedCandidate, setImpersonatedCandidate] =
+    useState<ImpersonatedCandidateInfo | null>(null);
+
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [enrollments, setEnrollments] = useState<EnrollmentOption[]>([]);
   const [bookings, setBookings] = useState<BookingRow[]>([]);
@@ -50,6 +65,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
 
   const isBm = lang === "BM";
+  const isStaffAdmin = role === "ADMIN1" || role === "SUPERADMIN";
 
   useEffect(() => {
     setCurrentYear(new Date().getFullYear());
@@ -84,16 +100,16 @@ export default function HomePage() {
         .select("*")
         .order("display_name", { ascending: true }),
       supabase
-        .from("enrollments")
+        .from("candidate_enrollments")
         .select("id, candidate_id, total_package_price_rm")
-        .limit(50),
+        .limit(100),
       supabase
         .from("bookings")
         .select(
           "id, enrollment_id, candidate_id, instructor_id, booking_kind, booking_date, start_time, end_time, duration_hours, status"
         )
         .order("booking_date", { ascending: false })
-        .limit(200),
+        .limit(300),
     ]);
 
     if (!instRes.error && instRes.data) {
@@ -116,6 +132,109 @@ export default function HomePage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  async function handleOpenCandidateByIc(e: React.FormEvent) {
+    e.preventDefault();
+    setSearchCandidateError(null);
+
+    const rawIc = searchIcInput.trim();
+    const digitsOnly = rawIc.replace(/[^0-9]/g, "");
+
+    if (!rawIc) {
+      setSearchCandidateError(
+        isBm ? "Sila masukkan No. IC calon." : "Please enter candidate IC number."
+      );
+      return;
+    }
+
+    setSearchingCandidate(true);
+
+    // Cari dalam jadual public.users berdasarkan kolum ic_number
+    const { data: userRows, error: userErr } = await supabase
+      .from("users")
+      .select("id, ic_number, full_name, phone, role, candidate_type")
+      .or(`ic_number.eq.${rawIc},ic_number.eq.${digitsOnly}`)
+      .limit(5);
+
+    if (userErr) {
+      setSearchingCandidate(false);
+      setSearchCandidateError(
+        isBm
+          ? `Ralat carian Supabase: ${userErr.message}`
+          : `Supabase lookup error: ${userErr.message}`
+      );
+      return;
+    }
+
+    const matchedUser =
+      (userRows || []).find((u) => u.role === "CANDIDATE") || (userRows || [])[0];
+
+    if (!matchedUser) {
+      setSearchingCandidate(false);
+      setSearchCandidateError(
+        isBm
+          ? `Tiada rekod calon dijumpai untuk No. IC "${rawIc}". Pastikan calon telah didaftarkan dalam sistem.`
+          : `No candidate record found for IC "${rawIc}".`
+      );
+      return;
+    }
+
+    // Dapatkan rekod candidate_enrollments milik calon tersebut
+    const { data: candEnrollments, error: enrErr } = await supabase
+      .from("candidate_enrollments")
+      .select("id, candidate_id, total_package_price_rm")
+      .eq("candidate_id", matchedUser.id);
+
+    if (!enrErr && candEnrollments && candEnrollments.length > 0) {
+      const typedList = candEnrollments as EnrollmentOption[];
+      setEnrollments((prev) => {
+        const existingIds = new Set(prev.map((item) => item.id));
+        const merged = [...typedList];
+        for (const item of prev) {
+          if (!existingIds.has(item.id)) merged.push(item);
+        }
+        return merged;
+      });
+      setEnrollmentId(typedList[0].id);
+    } else {
+      setEnrollmentId("");
+    }
+
+    setCandidateId(matchedUser.id);
+    setImpersonatedCandidate({
+      id: matchedUser.id,
+      ic_number: matchedUser.ic_number || rawIc,
+      full_name: matchedUser.full_name || rawIc,
+      phone: matchedUser.phone || null,
+      candidate_type: matchedUser.candidate_type || null,
+    });
+
+    if (
+      matchedUser.candidate_type &&
+      matchedUser.candidate_type.toUpperCase().includes("PARTNER")
+    ) {
+      setCandidateCategory("PARTNER");
+    } else {
+      setCandidateCategory("STANDARD");
+    }
+
+    setActiveTab("CANDIDATE_PORTAL");
+    setSearchingCandidate(false);
+  }
+
+  function handleClearImpersonatedCandidate() {
+    setImpersonatedCandidate(null);
+    setSearchIcInput("");
+    setSearchCandidateError(null);
+    setCandidateCategory("STANDARD");
+    if (enrollments.length > 0) {
+      setEnrollmentId(enrollments[0].id);
+      setCandidateId(enrollments[0].candidate_id);
+    } else {
+      setEnrollmentId("");
+      setCandidateId("");
+    }
+  }
 
   function handleUpdateInstructorRating(instructorId: string, starsGiven: number) {
     setInstructors((prev) =>
@@ -168,12 +287,22 @@ export default function HomePage() {
     nextRole: RoleType,
     instructorId: string | null = null,
     nextCategory: CandidateCategory = "STANDARD",
-    label: string = ""
+    label: string = "",
+    candidateUserId: string | null = null
   ) {
     setRole(nextRole);
     setLoggedInInstructorId(instructorId);
     setCandidateCategory(nextCategory);
     setActiveUserLabel(label);
+    setImpersonatedCandidate(null);
+    setSearchIcInput("");
+    setSearchCandidateError(null);
+
+    if (candidateUserId) {
+      setCandidateId(candidateUserId);
+      const matchingEnr = enrollments.find((e) => e.candidate_id === candidateUserId);
+      setEnrollmentId(matchingEnr ? matchingEnr.id : "");
+    }
 
     const allowed = getAllowedTabs(nextRole);
     if (allowed.length > 0) {
@@ -187,6 +316,9 @@ export default function HomePage() {
     setCandidateCategory("STANDARD");
     setActiveUserLabel("");
     setActiveTab("CANDIDATE_PORTAL");
+    setImpersonatedCandidate(null);
+    setSearchIcInput("");
+    setSearchCandidateError(null);
   }
 
   const allowedTabs = getAllowedTabs(role);
@@ -226,7 +358,7 @@ export default function HomePage() {
               onClick={handleAddToHomeScreenClick}
               className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900 hover:bg-indigo-100"
             >
-              {isBm ? "Add to Home Screen" : "Add to Home Screen"}
+              Add to Home Screen
             </button>
 
             {role !== "GUEST" && activeUserLabel && (
@@ -330,6 +462,104 @@ export default function HomePage() {
           />
         ) : (
           <>
+            {/* Bar Khas Admin1 & Superadmin: Buka Portal Mana-Mana Calon Ikut No. IC */}
+            {isStaffAdmin &&
+              (activeTab === "CANDIDATE_PORTAL" || activeTab === "ADMIN1_PORTAL") && (
+                <div className="mb-5 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-slate-50 p-4 shadow-sm">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                    <div>
+                      <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
+                        {role === "SUPERADMIN" ? "SUPERADMIN ACCESS" : "ADMIN1 ACCESS"}
+                      </span>
+                      <h2 className="mt-1 text-sm font-extrabold text-slate-900">
+                        {isBm
+                          ? "Buka Portal Calon Mengikut No. IC"
+                          : "Open Candidate Portal by IC Number"}
+                      </h2>
+                      <p className="text-xs text-slate-600">
+                        {isBm
+                          ? "Masukkan No. Kad Pengenalan calon untuk melihat portal mereka dan membuat tempahan bagi pihak calon."
+                          : "Enter candidate IC number to view their portal and make bookings on their behalf."}
+                      </p>
+                    </div>
+
+                    <form
+                      onSubmit={handleOpenCandidateByIc}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={searchIcInput}
+                        onChange={(e) => setSearchIcInput(e.target.value)}
+                        placeholder={
+                          isBm
+                            ? "Contoh: 990101055123"
+                            : "e.g. 990101055123"
+                        }
+                        className="w-56 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 shadow-inner focus:border-indigo-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={searchingCandidate}
+                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
+                      >
+                        {searchingCandidate
+                          ? isBm
+                            ? "Mencari..."
+                            : "Searching..."
+                          : isBm
+                          ? "Buka Portal Calon"
+                          : "Open Candidate Portal"}
+                      </button>
+                      {impersonatedCandidate && (
+                        <button
+                          type="button"
+                          onClick={handleClearImpersonatedCandidate}
+                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                        >
+                          {isBm ? "Reset" : "Reset"}
+                        </button>
+                      )}
+                    </form>
+                  </div>
+
+                  {searchCandidateError && (
+                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+                      {searchCandidateError}
+                    </div>
+                  )}
+
+                  {impersonatedCandidate && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                      <div>
+                        <span className="font-bold">
+                          {isBm
+                            ? "Sedang Mengakses Portal Calon: "
+                            : "Currently Viewing Candidate Portal: "}
+                        </span>
+                        <span className="font-extrabold uppercase">
+                          {impersonatedCandidate.full_name}
+                        </span>{" "}
+                        <span className="font-mono font-semibold text-emerald-800">
+                          (IC: {impersonatedCandidate.ic_number}
+                          {impersonatedCandidate.phone
+                            ? ` • Tel: ${impersonatedCandidate.phone}`
+                            : ""}
+                          )
+                        </span>
+                      </div>
+                      <span className="rounded-lg bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+                        {enrollmentId
+                          ? `Enrollment: ${enrollmentId.slice(0, 8)}...`
+                          : isBm
+                          ? "Tiada Pakej Aktif"
+                          : "No Active Enrollment"}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
             {activeTab === "CANDIDATE_PORTAL" && (
               <ScheduleSection
                 lang={lang}
