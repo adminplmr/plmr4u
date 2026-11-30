@@ -217,7 +217,77 @@ export function ScheduleSection({
 
   const periodLabelText = useMemo(() => {
     if (instructorPeriod === "DATE") {
-      return isBm ? `Ikut Tarikh (${selectedDate})` : `By Date (${selectedDate})`; } if (instructorPeriod === "WEEK") { return isBm ? `Minggu (${effectiveStartDate} – ${effectiveEndDate})` : `Week (${effectiveStartDate} – ${effectiveEndDate})`; } if (instructorPeriod === "MONTH") { return isBm ? `Bulan (${effectiveStartDate} – ${effectiveEndDate})` : `Month (${effectiveStartDate} – ${effectiveEndDate})`; } return isBm ? `Tahun (${effectiveStartDate} – ${effectiveEndDate})` : `Year (${effectiveStartDate} – ${effectiveEndDate})`; }, [instructorPeriod, selectedDate, effectiveStartDate, effectiveEndDate, isBm]);  function isSlotBookedForInstructorOnDate( instructorId: string, targetDate: string, slotStart: string ): BookingRow \vert{} null { const found = bookings.find( (b) => (b.instructor_id \vert{}\vert{} "") === instructorId && b.booking_date === targetDate && b.status !== "CANCELLED" && b.start_time.slice(0, 5) === slotStart ); return found \vert{}\vert{} null; }  function hasEnoughHoursFromSlot(slotIndex: number): boolean { if (durationHours <= 1) return true; const needed = durationHours; for (let offset = 0; offset < needed; offset++) { const target = ALL_SLOTS[slotIndex + offset]; if (!target \vert{}\vert{} target.isBreak) { return false; } } return true; }  async function handleConfirmBooking(e: React.FormEvent) { e.preventDefault(); setStatusMsg(null);  if (!selectedInstructorId \vert{}\vert{} !selectedSlotStart \vert{}\vert{} !selectedDate) { setStatusMsg({ type: "err", text: isBm ? "Sila pilih tarikh, pengajar, dan slot masa dahulu." : "Please select date, instructor, and time slot first.", }); return; }  const effectiveEnrollmentId = enrollmentId \vert{}\vert{} enrollments.find((x) => x.candidate_id === candidateId)?.id \vert{}\vert{} ""; const effectiveCandidateId = candidateId \vert{}\vert{} enrollments.find((x) => x.id === effectiveEnrollmentId)?.candidate_id \vert{}\vert{} "";  if (!effectiveCandidateId \vert{}\vert{} !effectiveEnrollmentId) { setStatusMsg({ type: "err", text: isBm ? "Tiada rekod calon atau pakej aktif ditemui untuk tempahan ini." : "No active candidate or enrollment record found for booking.", }); return; }  const startHourNum = Number(selectedSlotStart.split(":")[0]); const endHourStr = `${String(startHourNum + durationHours).padStart(2, "0")}:00`;
+      return isBm ? `Ikut Tarikh (${selectedDate})` : `By Date (${selectedDate})`;
+    }
+    if (instructorPeriod === "WEEK") {
+      return isBm
+        ? `Minggu (${effectiveStartDate} – ${effectiveEndDate})`
+        : `Week (${effectiveStartDate} – ${effectiveEndDate})`;
+    }
+    if (instructorPeriod === "MONTH") {
+      return isBm
+        ? `Bulan (${effectiveStartDate} – ${effectiveEndDate})`
+        : `Month (${effectiveStartDate} – ${effectiveEndDate})`;
+    }
+    return isBm
+      ? `Tahun (${effectiveStartDate} – ${effectiveEndDate})`
+      : `Year (${effectiveStartDate} – ${effectiveEndDate})`;
+  }, [instructorPeriod, selectedDate, effectiveStartDate, effectiveEndDate, isBm]);
+
+  function findBookingForSlot(instructorId: string, targetDate: string, slotStart: string) {
+    return (
+      bookings.find(
+        (b) =>
+          (b.instructor_id || "") === instructorId &&
+          b.booking_date === targetDate &&
+          b.status !== "CANCELLED" &&
+          b.start_time.slice(0, 5) === slotStart
+      ) || null
+    );
+  }
+
+  function hasEnoughHoursFromSlot(slotIndex: number): boolean {
+    if (durationHours <= 1) return true;
+    for (let offset = 0; offset < durationHours; offset++) {
+      const target = ALL_SLOTS[slotIndex + offset];
+      if (!target || target.isBreak) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function handleConfirmBooking(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+
+    if (!selectedInstructorId || !selectedSlotStart || !selectedDate) {
+      setStatusMsg({
+        type: "err",
+        text: isBm
+          ? "Sila pilih tarikh, pengajar, dan slot masa dahulu."
+          : "Please select date, instructor, and time slot first.",
+      });
+      return;
+    }
+
+    const effectiveEnrollmentId =
+      enrollmentId || enrollments.find((x) => x.candidate_id === candidateId)?.id || "";
+    const effectiveCandidateId =
+      candidateId || enrollments.find((x) => x.id === effectiveEnrollmentId)?.candidate_id || "";
+
+    if (!effectiveCandidateId || !effectiveEnrollmentId) {
+      setStatusMsg({
+        type: "err",
+        text: isBm
+          ? "Tiada rekod calon atau pakej aktif ditemui untuk tempahan ini."
+          : "No active candidate or enrollment record found for booking.",
+      });
+      return;
+    }
+
+    const startHourNum = Number(selectedSlotStart.split(":")[0]);
+    const endHourStr = `${String(startHourNum + durationHours).padStart(2, "0")}:00`;
 
     setSubmitting(true);
     const { error } = await supabase.from("bookings").insert({
@@ -226,7 +296,8 @@ export function ScheduleSection({
       instructor_id: selectedInstructorId,
       booking_kind: bookingKind,
       booking_date: selectedDate,
-      start_time: `${selectedSlotStart}:00`, end_time: `${endHourStr}:00`,
+      start_time: `${selectedSlotStart}:00`,
+      end_time: `${endHourStr}:00`,
       duration_hours: durationHours,
       status: "CONFIRMED",
     });
@@ -254,7 +325,7 @@ export function ScheduleSection({
     return (
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5">
         {ALL_SLOTS.map((slot, idx) => {
-          const bookedRow = isSlotBookedForInstructorOnDate(inst.id, targetDate, slot.start);
+          const bookedRow = findBookingForSlot(inst.id, targetDate, slot.start);
           const enoughHours = hasEnoughHoursFromSlot(idx);
           const isSelected =
             !isInstructorView &&
@@ -337,7 +408,14 @@ export function ScheduleSection({
             >
               <div className="text-xs font-extrabold">{slot.label}</div>
               <div
-                className={`text-[11px] font-medium ${ isSelected ? "text-indigo-100" : "text-emerald-800" }`} > {slot.sub} </div> <div className={`mt-1 text-[11px] font-bold ${
+                className={`text-[11px] font-medium ${
+                  isSelected ? "text-indigo-100" : "text-emerald-800"
+                }`}
+              >
+                {slot.sub}
+              </div>
+              <div
+                className={`mt-1 text-[11px] font-bold ${
                   isSelected ? "text-white" : "text-emerald-700"
                 }`}
               >
@@ -595,7 +673,71 @@ export function ScheduleSection({
                 <div className="flex items-end text-xs text-slate-500">
                   {isBm
                     ? `Kategori aktif: ${candidateCategory}`
-                    : `Active category: ${candidateCategory}`} </div> </div> )} </div>  {/* Grid Keseluruhan Jadual Slot Masa */} {loading ? ( <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500"> {isBm ? "Memuatkan jadual..." : "Loading schedule..."} </div> ) : displayedInstructors.length === 0 ? ( <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500"> {isBm ? "Tiada rekod pengajar ditemui." : "No instructor records found."} </div> ) : ( <div className="space-y-4"> {displayedInstructors.map((inst) => { const instPeriodBookings = bookings.filter( (b) => b.instructor_id === inst.id && b.booking_date >= effectiveStartDate && b.booking_date <= effectiveEndDate && b.status !== "CANCELLED" );  return ( <div key={inst.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm" > <div className="flex flex-wrap items-center justify-between gap-2"> <div className="flex flex-wrap items-center gap-2"> <h3 className="text-sm font-extrabold uppercase text-slate-900"> {inst.display_name} </h3> {inst.rating_avg !== undefined && inst.rating_avg !== null && ( <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900"> ★ {Number(inst.rating_avg).toFixed(1)} / 5.0 </span> )} </div> <span className="text-xs font-bold text-slate-500"> {isInstructorView ? periodLabelText : `${durationHours} Jam • ${selectedDate}`} </span> </div>  {!isInstructorView \vert{}\vert{} instructorPeriod === "DATE" ? ( <div className="mt-4">{renderSlotGridForDate(inst, selectedDate)}</div> ) : instructorPeriod === "WEEK" ? ( <div className="mt-4 space-y-4"> {weekDates.map((dayStr) => { const dayBookingsCount = instPeriodBookings.filter( (b) => b.booking_date === dayStr ).length; return ( <div key={dayStr} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5" > <div className="mb-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800"> <span>Tarikh: {dayStr}</span> <span className="text-[11px] font-bold text-slate-500"> {dayBookingsCount > 0 ? `${dayBookingsCount} tempahan`
+                    : `Active category: ${candidateCategory}`}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Grid Keseluruhan Jadual Slot Masa */}
+          {loading ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+              {isBm ? "Memuatkan jadual..." : "Loading schedule..."}
+            </div>
+          ) : displayedInstructors.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+              {isBm ? "Tiada rekod pengajar ditemui." : "No instructor records found."}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {displayedInstructors.map((inst) => {
+                const instPeriodBookings = bookings.filter(
+                  (b) =>
+                    b.instructor_id === inst.id &&
+                    b.booking_date >= effectiveStartDate &&
+                    b.booking_date <= effectiveEndDate &&
+                    b.status !== "CANCELLED"
+                );
+
+                return (
+                  <div
+                    key={inst.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-extrabold uppercase text-slate-900">
+                          {inst.display_name}
+                        </h3>
+                        {inst.rating_avg !== undefined && inst.rating_avg !== null && (
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                            ★ {Number(inst.rating_avg).toFixed(1)} / 5.0
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-slate-500">
+                        {isInstructorView ? periodLabelText : `${durationHours} Jam • ${selectedDate}`}
+                      </span>
+                    </div>
+
+                    {!isInstructorView || instructorPeriod === "DATE" ? (
+                      <div className="mt-4">{renderSlotGridForDate(inst, selectedDate)}</div>
+                    ) : instructorPeriod === "WEEK" ? (
+                      <div className="mt-4 space-y-4">
+                        {weekDates.map((dayStr) => {
+                          const dayBookingsCount = instPeriodBookings.filter(
+                            (b) => b.booking_date === dayStr
+                          ).length;
+                          return (
+                            <div
+                              key={dayStr}
+                              className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5"
+                            >
+                              <div className="mb-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800">
+                                <span>Tarikh: {dayStr}</span>
+                                <span className="text-[11px] font-bold text-slate-500">
+                                  {dayBookingsCount > 0
+                                    ? `${dayBookingsCount} tempahan`
                                     : "Tiada tempahan"}
                                 </span>
                               </div>
@@ -615,4 +757,31 @@ export function ScheduleSection({
                           <p className="mt-2 text-xs text-slate-500">
                             {isBm
                               ? `Tiada tempahan calon direkodkan dalam julat ${periodLabelText}. Pilih "Ikut Tarikh" pada dropdown untuk melihat slot bagi mana-mana tarikh tertentu.`
-                              : `No candidate bookings recorded in ${periodLabelText}. Select "By Date" in
+                              : `No candidate bookings recorded in ${periodLabelText}. Select "By Date" in the dropdown to inspect slots for a specific date.`}
+                          </p>
+                        ) : (
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            {instPeriodBookings.map((b) => (
+                              <span
+                                key={b.id}
+                                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-950"
+                              >
+                                {b.booking_date} • {b.start_time.slice(0, 5)}–{b.end_time.slice(0, 5)} (
+                                {b.duration_hours}j • {b.booking_kind})
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Butang Sahkan Tempahan (Hanya untuk mod BOOKING) */}
+          {!isInstructorView && selectedSlotStart && selectedInstructorId && (
+            <form
+              onSubmit={handleConfirmBooking}
+              className="flex flex-wrap items-center justify-between
