@@ -391,13 +391,16 @@ export function ScheduleSection({
       return;
     }
 
+    const combinedMessage = [complaintTitle.trim(), complaintDetails.trim()]
+      .filter(Boolean)
+      .join(" — ");
+
     if (onAddComplaintToSuperadmin) {
       onAddComplaintToSuperadmin({
         candidateId: candidateId || "",
-        title:
-          complaintTitle.trim() ||
+        details:
+          combinedMessage ||
           (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
-        details: complaintDetails.trim(),
       });
     }
     setComplaintTitle("");
