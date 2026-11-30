@@ -288,7 +288,8 @@ export default function HomePage() {
     instructorId: string | null = null,
     nextCategory: CandidateCategory = "STANDARD",
     label: string = "",
-    candidateUserId: string | null = null
+    candidateUserId: string | null = null,
+    candidateEnrollmentId: string | null = null
   ) {
     setRole(nextRole);
     setLoggedInInstructorId(instructorId);
@@ -300,8 +301,22 @@ export default function HomePage() {
 
     if (candidateUserId) {
       setCandidateId(candidateUserId);
-      const matchingEnr = enrollments.find((e) => e.candidate_id === candidateUserId);
-      setEnrollmentId(matchingEnr ? matchingEnr.id : "");
+      if (candidateEnrollmentId) {
+        setEnrollmentId(candidateEnrollmentId);
+        setEnrollments((prev) => {
+          const exists = prev.some((e) => e.id === candidateEnrollmentId);
+          if (exists) return prev;
+          const newOpt: EnrollmentOption = {
+            id: candidateEnrollmentId,
+            candidate_id: candidateUserId,
+            total_package_price_rm: 0,
+          };
+          return [newOpt, ...prev];
+        });
+      } else {
+        const matchingEnr = enrollments.find((e) => e.candidate_id === candidateUserId);
+        setEnrollmentId(matchingEnr ? matchingEnr.id : "");
+      }
     }
 
     const allowed = getAllowedTabs(nextRole);

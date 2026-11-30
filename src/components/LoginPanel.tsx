@@ -12,7 +12,8 @@ interface LoginPanelProps {
     instructorId?: string | null,
     category?: CandidateCategory,
     candidateLabel?: string,
-    candidateUserId?: string | null
+    candidateUserId?: string | null,
+    candidateEnrollmentId?: string | null
   ) => void;
   clearLoginError?: () => void;
 }
@@ -66,6 +67,71 @@ export function LoginPanel({
     }
   }
 
+  async function resolveDefaultPackageId(): Promise<string | null> {
+    const { data: pkgRows, error: pkgErr } = await supabase
+      .from("packages")
+      .select("id")
+      .limit(1);
+
+    if (!pkgErr && pkgRows && pkgRows.length > 0) {
+      return pkgRows[0].id as string;
+    }
+
+    const { data: altRows, error: altErr } = await supabase
+      .from("enrollment_packages")
+      .select("id")
+      .limit(1);
+
+    if (!altErr && altRows && altRows.length > 0) {
+      return altRows[0].id as string;
+    }
+
+    const { data: fallbackEnr } = await supabase
+      .from("candidate_enrollments")
+      .select("package_id")
+      .not("package_id", "is", null)
+      .limit(1);
+
+    if (fallbackEnr && fallbackEnr.length > 0 && fallbackEnr[0].package_id) {
+      return fallbackEnr[0].package_id as string;
+    }
+
+    return null;
+  }
+
+  async function ensureCandidateEnrollment(userId: string): Promise<string | null> {
+    const { data: existingEnr, error: findEnrErr } = await supabase
+      .from("candidate_enrollments")
+      .select("id")
+      .eq("candidate_id", userId)
+      .limit(1);
+
+    if (!findEnrErr && existingEnr && existingEnr.length > 0) {
+      return existingEnr[0].id as string;
+    }
+
+    const defaultPackageId = await resolveDefaultPackageId();
+    if (!defaultPackageId) {
+      return null;
+    }
+
+    const { data: insertedEnr, error: insertEnrErr } = await supabase
+      .from("candidate_enrollments")
+      .insert({
+        candidate_id: userId,
+        package_id: defaultPackageId,
+        total_package_price_rm: 0,
+      })
+      .select("id")
+      .single();
+
+    if (insertEnrErr || !insertedEnr) {
+      return null;
+    }
+
+    return insertedEnr.id as string;
+  }
+
   async function syncCandidateToSupabase(params: {
     rawIc: string;
     fullNameVal?: string;
@@ -74,7 +140,11 @@ export function LoginPanel({
     emergencyPhoneVal?: string;
     ldlStartDateVal?: string;
     candidateTypeVal: "STANDARD" | "PARTNER";
-  }): Promise<{ id: string | null; errorText: string | null }> {
+  }): Promise<{
+    id: string | null;
+    enrollmentId: string | null;
+    errorText: string | null;
+  }> {
     const cleanIc = params.rawIc.trim();
     const digitsOnly = cleanIc.replace(/[^0-9]/g, "");
     const lookupKey = digitsOnly || cleanIc;
@@ -88,6 +158,7 @@ export function LoginPanel({
     if (findErr) {
       return {
         id: null,
+        enrollmentId: null,
         errorText: isBm
           ? `Gagal menyemak rekod calon di Supabase: ${findErr.message}`
           : `Failed to check candidate record in Supabase: ${findErr.message}`,
@@ -108,7 +179,8 @@ export function LoginPanel({
         await supabase.from("users").update(updates).eq("id", existing.id);
       }
 
-      return { id: existing.id, errorText: null };
+      const enrId = await ensureCandidateEnrollment(existing.id);
+      return { id: existing.id, enrollmentId: enrId, errorText: null };
     }
 
     const derivedName =
@@ -133,13 +205,15 @@ export function LoginPanel({
     if (insertErr || !insertedRows) {
       return {
         id: null,
+        enrollmentId: null,
         errorText: isBm
           ? `Gagal mendaftarkan calon ke Supabase: ${insertErr?.message || "Ralat tidak diketahui"}`
           : `Failed to register candidate in Supabase: ${insertErr?.message || "Unknown error"}`,
       };
     }
 
-    return { id: insertedRows.id, errorText: null };
+    const enrId = await ensureCandidateEnrollment(insertedRows.id);
+    return { id: insertedRows.id, enrollmentId: enrId, errorText: null };
   }
 
   async function handlePlmrCandidateLogin(e: React.FormEvent) {
@@ -191,7 +265,7 @@ export function LoginPanel({
         ? `${fullName.trim().toUpperCase()} (${icNumber.trim()}) • Calon Baru PLMR`
         : `${icNumber.trim()} • Calon Sedia Ada PLMR`;
 
-    onAuthenticated("CANDIDATE", null, "STANDARD", label, synced.id);
+    onAuthenticated("CANDIDATE", null, "STANDARD", label, synced.id, synced.enrollmentId);
   }
 
   async function handlePartnerCandidateLogin(e: React.FormEvent) {
@@ -250,7 +324,7 @@ export function LoginPanel({
         ? `${partnerFullName.trim().toUpperCase()} (${partnerCode.trim()}) • Calon Baru Rakan Niaga`
         : `${partnerCode.trim()} • Calon Sedia Ada Rakan Niaga`;
 
-    onAuthenticated("CANDIDATE", null, "PARTNER", label, synced.id);
+    onAuthenticated("CANDIDATE", null, "PARTNER", label, synced.id, synced.enrollmentId);
   }
 
   function handleStaffLogin(e: React.FormEvent) {
@@ -261,12 +335,12 @@ export function LoginPanel({
     const passTrim = staffPasswordInput.trim();
 
     if (idUpper === "ADMIN1" && passTrim === "ADMIN1") {
-      onAuthenticated("ADMIN1", null, "STANDARD", "ADMIN1", null);
+      onAuthenticated("ADMIN1", null, "STANDARD", "ADMIN1", null, null);
       return;
     }
 
     if (idUpper === "SUPERADMIN" && passTrim === "ADMINPASS") {
-      onAuthenticated("SUPERADMIN", null, "STANDARD", "SUPERADMIN", null);
+      onAuthenticated("SUPERADMIN", null, "STANDARD", "SUPERADMIN", null, null);
       return;
     }
 
@@ -311,6 +385,7 @@ export function LoginPanel({
       matched ? matched.id : null,
       "STANDARD",
       matched ? matched.display_name : `Pengajar (${cleanIc})`,
+      null,
       null
     );
   }
