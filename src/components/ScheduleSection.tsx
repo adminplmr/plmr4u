@@ -394,7 +394,6 @@ export function ScheduleSection({
     if (onAddComplaintToSuperadmin) {
       onAddComplaintToSuperadmin({
         candidateId: candidateId || "",
-        instructorId: selectedInstructorId || "",
         title:
           complaintTitle.trim() ||
           (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
