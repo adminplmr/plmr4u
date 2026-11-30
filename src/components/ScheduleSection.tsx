@@ -399,7 +399,9 @@ export function ScheduleSection({
         candidateId: candidateId || null,
         candidateLabel: candidateId || role,
         instructorId: selectedInstructorId || null,
-        title: complaintTitle.trim() || (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
+        title:
+          complaintTitle.trim() ||
+          (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
         details: complaintDetails.trim(),
       });
     }
@@ -509,8 +511,8 @@ export function ScheduleSection({
                 className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-center"
               >
                 <div className="text-xs font-extrabold text-rose-900">{slot.label}</div>
-                <div className="text-[11px] font-medium text-rose-700">{slot.sub}</div>
-                <div className="mt-1 text-[11px] font-bold text-rose-700">
+                <div className="text-xs text-rose-700">{slot.sub}</div>
+                <div className="mt-1 text-xs font-bold text-rose-700">
                   {isBm ? "Rehat" : "Break"}
                 </div>
               </div>
@@ -524,8 +526,8 @@ export function ScheduleSection({
                 className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-center"
               >
                 <div className="text-xs font-extrabold text-amber-950">{slot.label}</div>
-                <div className="text-[11px] font-medium text-amber-800">{slot.sub}</div>
-                <div className="mt-1 text-[11px] font-extrabold text-amber-900">
+                <div className="text-xs text-amber-800">{slot.sub}</div>
+                <div className="mt-1 text-xs font-extrabold text-amber-900">
                   {isBm ? "Sudah Ditempah" : "Booked"} ({bookedRow.duration_hours}j)
                 </div>
               </div>
@@ -539,8 +541,8 @@ export function ScheduleSection({
                 className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50 p-3 text-center opacity-70"
               >
                 <div className="text-xs font-bold text-slate-400">{slot.label}</div>
-                <div className="text-[11px] text-slate-400">{slot.sub}</div>
-                <div className="mt-1 text-[11px] font-semibold text-slate-400">
+                <div className="text-xs text-slate-400">{slot.sub}</div>
+                <div className="mt-1 text-xs font-semibold text-slate-400">
                   {isBm ? "Tak cukup jam" : "Not enough hours"}
                 </div>
               </div>
@@ -554,8 +556,8 @@ export function ScheduleSection({
                 className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-center"
               >
                 <div className="text-xs font-extrabold text-emerald-950">{slot.label}</div>
-                <div className="text-[11px] font-medium text-emerald-800">{slot.sub}</div>
-                <div className="mt-1 text-[11px] font-bold text-emerald-700">
+                <div className="text-xs text-emerald-800">{slot.sub}</div>
+                <div className="mt-1 text-xs font-bold text-emerald-700">
                   {isBm ? "Kosong" : "Available"}
                 </div>
               </div>
@@ -577,8 +579,8 @@ export function ScheduleSection({
               }`}
             >
               <div className="text-xs font-extrabold">{slot.label}</div>
-              <div className="text-[11px] opacity-85">{slot.sub}</div>
-              <div className="mt-1 text-[11px] font-bold">
+              <div className="text-xs opacity-85">{slot.sub}</div>
+              <div className="mt-1 text-xs font-bold">
                 {isBm ? `Tempah (${durationHours}j)` : `Book (${durationHours}h)`}
               </div>
             </button>
@@ -590,7 +592,6 @@ export function ScheduleSection({
 
   return (
     <div className="space-y-5">
-      {/* Banner Sekatan Jika Aktif */}
       {isRestricted && (
         <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-900">
           {isBm
@@ -599,7 +600,6 @@ export function ScheduleSection({
         </div>
       )}
 
-      {/* Tab Navigasi Lengkap */}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -670,7 +670,6 @@ export function ScheduleSection({
         </div>
       )}
 
-      {/* TAB 1: JADUAL & TEMPAHAN */}
       {activeSubTab === "BOOK" && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -834,7 +833,7 @@ export function ScheduleSection({
                           {inst.display_name}
                         </h3>
                         {inst.rating_avg !== undefined && inst.rating_avg !== null && (
-                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">
                             ★ {Number(inst.rating_avg).toFixed(1)} / 5.0
                           </span>
                         )}
@@ -859,7 +858,7 @@ export function ScheduleSection({
                             >
                               <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-slate-800">
                                 <span>Tarikh: {dayStr}</span>
-                                <span className="text-[11px] font-bold text-slate-500">
+                                <span className="text-xs font-bold text-slate-500">
                                   {dayBookingsCount > 0
                                     ? `${dayBookingsCount} tempahan`
                                     : "Tiada tempahan"}
@@ -888,7 +887,7 @@ export function ScheduleSection({
                             {instPeriodBookings.map((b) => (
                               <span
                                 key={b.id}
-                                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-950"
+                                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-950"
                               >
                                 {b.booking_date} • {b.start_time.slice(0, 5)}–{b.end_time.slice(0, 5)} (
                                 {b.duration_hours}j • {b.booking_kind})
@@ -934,7 +933,6 @@ export function ScheduleSection({
         </div>
       )}
 
-      {/* TAB 2: SENARAI TEMPAHAN */}
       {activeSubTab === "LIST" && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <h3 className="text-sm font-extrabold text-slate-900">
@@ -978,7 +976,7 @@ export function ScheduleSection({
                       </td>
                       <td className="py-2 pr-3">{b.booking_kind}</td>
                       <td className="py-2 pr-3">
-                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-800">
                           {b.status}
                         </span>
                       </td>
@@ -991,7 +989,6 @@ export function ScheduleSection({
         </div>
       )}
 
-      {/* TAB 3: PEMBAYARAN, RESIT & SEKATAN */}
       {activeSubTab === "PAYMENT" && (
         <div className="space-y-5">
           <PaymentGatePanel
@@ -1007,7 +1004,6 @@ export function ScheduleSection({
           />
 
           <div className="grid gap-5 md:grid-cols-2">
-            {/* Penjanaan Resit */}
             <form
               onSubmit={handleIssueReceipt}
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
@@ -1071,4 +1067,235 @@ export function ScheduleSection({
                       <div className="font-extrabold">
                         {rec.refNo} • RM {rec.amountRm.toFixed(2)} ({rec.method})
                       </div>
-                      <div className="text-[1
+                      <div className="text-xs">
+                        {rec.dateIso} • {rec.candidateLabel} • {rec.notes}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+
+            <form
+              onSubmit={handleAddPenalty}
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {isBm ? "Sekatan Tempahan & Caj Penalti" : "Booking Hold & Penalty Fee"}
+              </h3>
+
+              {isStaff && (
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    {isBm ? "Sekat Tempahan Calon" : "Hold Candidate Booking"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsRestricted((prev) => !prev)}
+                    className={`rounded-lg px-3 py-1 text-xs font-extrabold ${
+                      isRestricted ? "bg-rose-600 text-white" : "bg-slate-200 text-slate-800"
+                    }`}
+                  >
+                    {isRestricted
+                      ? isBm
+                        ? "Disekat (Aktif)"
+                        : "Restricted"
+                      : isBm
+                      ? "Tidak Disekat"
+                      : "Unrestricted"}
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "Sebab Sekatan" : "Restriction Reason"}
+                </label>
+                <input
+                  type="text"
+                  disabled={!isStaff}
+                  value={restrictionReason}
+                  onChange={(e) => setRestrictionReason(e.target.value)}
+                  placeholder={isBm ? "cth: Baki yuran belum jelas" : "e.g. Pending fee balance"}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs disabled:bg-slate-100"
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Caj Penalti (RM)" : "Penalty Fee (RM)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={penaltyAmount}
+                    onChange={(e) => setPenaltyAmount(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Catatan Penalti" : "Penalty Note"}
+                  </label>
+                  <input
+                    type="text"
+                    value={penaltyNote}
+                    onChange={(e) => setPenaltyNote(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white"
+              >
+                {isBm ? "Tambah Caj Penalti / Sekatan" : "Add Penalty / Hold Fee"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {activeSubTab === "FEEDBACK" && (
+        <div className="grid gap-5 md:grid-cols-2">
+          <form
+            onSubmit={handleSubmitComplaint}
+            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <h3 className="text-sm font-extrabold text-slate-900">
+              {isBm ? "Ruang Aduan" : "Complaints Space"}
+            </h3>
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                {isBm ? "Tajuk Aduan" : "Complaint Title"}
+              </label>
+              <input
+                type="text"
+                value={complaintTitle}
+                onChange={(e) => setComplaintTitle(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                {isBm ? "Butiran Aduan" : "Complaint Details"}
+              </label>
+              <textarea
+                rows={3}
+                value={complaintDetails}
+                onChange={(e) => setComplaintDetails(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white"
+            >
+              {isBm ? "Hantar Aduan" : "Submit Complaint"}
+            </button>
+          </form>
+
+          <form
+            onSubmit={handleSubmitReview}
+            className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+          >
+            <h3 className="text-sm font-extrabold text-slate-900">
+              {isBm ? "Review / Penilaian Pengajar" : "Instructor Review & Rating"}
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "Pengajar" : "Instructor"}
+                </label>
+                <select
+                  value={reviewInstructorId}
+                  onChange={(e) => setReviewInstructorId(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  {instructors.map((inst) => (
+                    <option key={inst.id} value={inst.id}>
+                      {inst.display_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "Bintang (1–5)" : "Stars (1–5)"}
+                </label>
+                <select
+                  value={reviewStars}
+                  onChange={(e) => setReviewStars(Number(e.target.value))}
+                  className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value={5}>★★★★★ (5)</option>
+                  <option value={4}>★★★★☆ (4)</option>
+                  <option value={3}>★★★☆☆ (3)</option>
+                  <option value={2}>★★☆☆☆ (2)</option>
+                  <option value={1}>★☆☆☆☆ (1)</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700">
+                {isBm ? "Ulasan / Review" : "Review Comment"}
+              </label>
+              <textarea
+                rows={3}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-xl bg-amber-600 px-4 py-2 text-xs font-extrabold text-white"
+            >
+              {isBm ? "Hantar Review" : "Submit Review"}
+            </button>
+          </form>
+
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:col-span-2">
+            <h3 className="text-sm font-extrabold text-slate-900">
+              {isBm ? "Notifikasi / Hubungi WhatsApp" : "WhatsApp Contact & Notification"}
+            </h3>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "No. Telefon WhatsApp" : "WhatsApp Number"}
+                </label>
+                <input
+                  type="text"
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "Mesej WhatsApp" : "WhatsApp Message"}
+                </label>
+                <input
+                  type="text"
+                  value={waMessage}
+                  onChange={(e) => setWaMessage(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+            <a
+              href={buildWhatsAppHref()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-block rounded-xl bg-emerald-600 px-5 py-2 text-xs font-extrabold text-white"
+            >
+              {isBm ? "Buka WhatsApp" : "Open WhatsApp"}
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
