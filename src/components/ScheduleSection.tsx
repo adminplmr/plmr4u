@@ -369,7 +369,6 @@ export function ScheduleSection({
         instructorId: reviewInstructorId,
         instructorName: instructorNameMap.get(reviewInstructorId) || reviewInstructorId,
         candidateId: candidateId || "",
-        candidateLabel: candidateId || role,
         stars: reviewStars,
         comment: reviewComment.trim(),
       });
@@ -395,7 +394,6 @@ export function ScheduleSection({
     if (onAddComplaintToSuperadmin) {
       onAddComplaintToSuperadmin({
         candidateId: candidateId || "",
-        candidateLabel: candidateId || role,
         instructorId: selectedInstructorId || "",
         title:
           complaintTitle.trim() ||
@@ -995,7 +993,6 @@ export function ScheduleSection({
             candidateCategory={candidateCategory}
             enrollmentId={enrollmentId}
             candidateId={candidateId}
-            enrollments={enrollments}
             externalAddOns={externalAddOns}
           />
 
