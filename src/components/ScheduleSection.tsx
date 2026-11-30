@@ -12,7 +12,7 @@ import {
   Lang,
   RoleType,
 } from "@/lib/plmr4u-types";
-import { PaymentAddOnItem } from "@/components/PaymentGatePanel";
+import { PaymentAddOnItem, PaymentGatePanel } from "@/components/PaymentGatePanel";
 
 interface ScheduleSectionProps {
   lang: Lang;
@@ -39,6 +39,16 @@ interface ScheduleSectionProps {
 }
 
 type InstructorPeriodScope = "DATE" | "WEEK" | "MONTH" | "YEAR";
+
+interface ReceiptRecord {
+  id: string;
+  refNo: string;
+  dateIso: string;
+  candidateLabel: string;
+  amountRm: number;
+  method: string;
+  notes: string;
+}
 
 const ALL_SLOTS = [
   { start: "08:00", end: "09:00", label: "08:00–09:00", sub: "8:00 AM–9:00 AM", isBreak: false },
@@ -119,11 +129,19 @@ export function ScheduleSection({
   loading,
   loggedInInstructorId,
   enrollmentId,
+  setEnrollmentId,
   candidateId,
+  setCandidateId,
   onBookingCreated,
+  onUpdateInstructorRating,
+  onAddReviewToSuperadmin,
+  onAddComplaintToSuperadmin,
+  externalAddOns = [],
+  onAddPenaltyAddOn,
 }: ScheduleSectionProps) {
   const isBm = lang === "BM";
   const isInstructorView = mode === "INSTRUCTOR_VIEW";
+  const isStaff = role === "ADMIN1" || role === "SUPERADMIN";
 
   const [selectedDate, setSelectedDate] = useState<string>(getTodayIso());
   const [instructorPeriod, setInstructorPeriod] = useState<InstructorPeriodScope>("DATE");
@@ -132,9 +150,37 @@ export function ScheduleSection({
   const [hasInitializedInstructor, setHasInitializedInstructor] = useState<boolean>(false);
   const [selectedSlotStart, setSelectedSlotStart] = useState<string>("");
   const [bookingKind, setBookingKind] = useState<string>("CIRCUIT");
-  const [activeSubTab, setActiveSubTab] = useState<"BOOK" | "LIST">("BOOK");
+  const [activeSubTab, setActiveSubTab] = useState<"BOOK" | "LIST" | "PAYMENT" | "FEEDBACK">(
+    "BOOK"
+  );
+
+  // Sekatan & Penalti
+  const [isRestricted, setIsRestricted] = useState<boolean>(false);
+  const [restrictionReason, setRestrictionReason] = useState<string>("");
+  const [penaltyAmount, setPenaltyAmount] = useState<string>("50");
+  const [penaltyNote, setPenaltyNote] = useState<string>("");
+
+  // Pembayaran & Resit
+  const [paidAmount, setPaidAmount] = useState<string>("100");
+  const [paymentMethod, setPaymentMethod] = useState<string>("QR / FPX");
+  const [paymentNotes, setPaymentNotes] = useState<string>("");
+  const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
+
+  // WhatsApp
+  const [waPhone, setWaPhone] = useState<string>("60123456789");
+  const [waMessage, setWaMessage] = useState<string>("");
+
+  // Review & Ruang Aduan
+  const [reviewInstructorId, setReviewInstructorId] = useState<string>("");
+  const [reviewStars, setReviewStars] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState<string>("");
+  const [complaintTitle, setComplaintTitle] = useState<string>("");
+  const [complaintDetails, setComplaintDetails] = useState<string>("");
+
   const [submitting, setSubmitting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
 
   useEffect(() => {
     if (isInstructorView && !hasInitializedInstructor) {
@@ -147,6 +193,24 @@ export function ScheduleSection({
       }
     }
   }, [isInstructorView, loggedInInstructorId, instructors, hasInitializedInstructor]);
+
+  useEffect(() => {
+    if (!reviewInstructorId && instructors.length > 0) {
+      setReviewInstructorId(instructors[0].id);
+    }
+  }, [reviewInstructorId, instructors]);
+
+  useEffect(() => {
+    if (!waMessage) {
+      const instName =
+        instructors.find((x) => x.id === selectedInstructorId)?.display_name || "Pengajar PLMR";
+      setWaMessage(
+        isBm
+          ? `Assalamualaikum/Salam sejahtera PLMR. Semakan jadual/tempahan ${instName} pada tarikh ${selectedDate}.`
+          : `Hello PLMR. Checking schedule/booking for ${instName} on ${selectedDate}.`
+      );
+    }
+  }, [waMessage, instructors, selectedInstructorId, selectedDate, isBm]);
 
   const { startIso: effectiveStartDate, endIso: effectiveEndDate } = useMemo(
     () => getScopeRange(selectedDate, instructorPeriod),
@@ -234,9 +298,138 @@ export function ScheduleSection({
     return true;
   }
 
+  function handleIssueReceipt(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+    const amt = Number(paidAmount);
+    if (!amt || amt <= 0) {
+      setStatusMsg({
+        type: "err",
+        text: isBm ? "Sila masukkan jumlah bayaran yang sah." : "Please enter a valid payment amount.",
+      });
+      return;
+    }
+
+    const newRec: ReceiptRecord = {
+      id: `${Date.now()}`,
+      refNo: `RESIT-${Math.floor(100000 + Math.random() * 900000)}`,
+      dateIso: getTodayIso(),
+      candidateLabel: candidateId || enrollmentId || role,
+      amountRm: amt,
+      method: paymentMethod,
+      notes: paymentNotes.trim() || (isBm ? "Bayaran tempahan / pakej" : "Booking / package payment"),
+    };
+
+    setReceipts((prev) => [newRec, ...prev]);
+    setPaymentNotes("");
+    setStatusMsg({
+      type: "ok",
+      text: isBm
+        ? `Resit ${newRec.refNo} (RM ${amt.toFixed(2)}) berjaya dijana.`
+        : `Receipt ${newRec.refNo} (RM ${amt.toFixed(2)}) generated.`,
+    });
+  }
+
+  function handleAddPenalty(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+    const amt = Number(penaltyAmount);
+    if (!amt || amt <= 0) {
+      setStatusMsg({
+        type: "err",
+        text: isBm ? "Masukkan jumlah penalti/sekatan yang sah." : "Enter a valid penalty amount.",
+      });
+      return;
+    }
+
+    if (onAddPenaltyAddOn) {
+      onAddPenaltyAddOn({
+        id: `pen-${Date.now()}`,
+        label: penaltyNote.trim() || (isBm ? "Caj Sekatan / Penalti" : "Restriction / Penalty Fee"),
+        amountRm: amt,
+      });
+    }
+    setPenaltyNote("");
+    setStatusMsg({
+      type: "ok",
+      text: isBm
+        ? `Caj penalti RM ${amt.toFixed(2)} berjaya ditambah.`
+        : `Penalty fee RM ${amt.toFixed(2)} added.`,
+    });
+  }
+
+  function handleSubmitReview(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (!reviewInstructorId) return;
+
+    if (onUpdateInstructorRating) {
+      onUpdateInstructorRating(reviewInstructorId, reviewStars);
+    }
+    if (onAddReviewToSuperadmin) {
+      onAddReviewToSuperadmin({
+        instructorId: reviewInstructorId,
+        instructorName: instructorNameMap.get(reviewInstructorId) || reviewInstructorId,
+        candidateId: candidateId || null,
+        candidateLabel: candidateId || role,
+        stars: reviewStars,
+        comment: reviewComment.trim(),
+      });
+    }
+    setReviewComment("");
+    setStatusMsg({
+      type: "ok",
+      text: isBm ? "Review / penilaian berjaya dihantar." : "Review submitted.",
+    });
+  }
+
+  function handleSubmitComplaint(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (!complaintTitle.trim() && !complaintDetails.trim()) {
+      setStatusMsg({
+        type: "err",
+        text: isBm ? "Sila isi tajuk atau butiran aduan." : "Please enter complaint title or details.",
+      });
+      return;
+    }
+
+    if (onAddComplaintToSuperadmin) {
+      onAddComplaintToSuperadmin({
+        candidateId: candidateId || null,
+        candidateLabel: candidateId || role,
+        instructorId: selectedInstructorId || null,
+        title: complaintTitle.trim() || (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
+        details: complaintDetails.trim(),
+      });
+    }
+    setComplaintTitle("");
+    setComplaintDetails("");
+    setStatusMsg({
+      type: "ok",
+      text: isBm ? "Aduan berjaya dihantar ke ruang aduan." : "Complaint submitted to complaints log.",
+    });
+  }
+
+  function buildWhatsAppHref(): string {
+    const cleaned = waPhone.replace(/[^0-9]/g, "");
+    const normalized = cleaned.startsWith("0") ? `6${cleaned}` : cleaned;
+    return `https://wa.me/${normalized}?text=${encodeURIComponent(waMessage)}`;
+  }
+
   async function handleConfirmBooking(e: React.FormEvent) {
     e.preventDefault();
     setStatusMsg(null);
+
+    if (isRestricted && !isStaff) {
+      setStatusMsg({
+        type: "err",
+        text: isBm
+          ? `Tempahan disekat${restrictionReason ? `: ${restrictionReason}` : ""}. Sila hubungi admin.`
+          : `Booking restricted${restrictionReason ? `: ${restrictionReason}` : ""}. Please contact admin.`,
+      });
+      return;
+    }
 
     if (!selectedInstructorId || !selectedSlotStart || !selectedDate) {
       setStatusMsg({
@@ -397,6 +590,16 @@ export function ScheduleSection({
 
   return (
     <div className="space-y-5">
+      {/* Banner Sekatan Jika Aktif */}
+      {isRestricted && (
+        <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-900">
+          {isBm
+            ? `Status Sekatan Aktif${restrictionReason ? ` — ${restrictionReason}` : ""}`
+            : `Restriction Active${restrictionReason ? ` — ${restrictionReason}` : ""}`}
+        </div>
+      )}
+
+      {/* Tab Navigasi Lengkap */}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -429,6 +632,30 @@ export function ScheduleSection({
             ? `Senarai Tempahan (${filteredBookings.length})`
             : `Bookings List (${filteredBookings.length})`}
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab("PAYMENT")}
+          className={`rounded-xl px-4 py-2 text-xs font-extrabold ${
+            activeSubTab === "PAYMENT"
+              ? "bg-emerald-600 text-white"
+              : "border border-slate-200 bg-white text-slate-700"
+          }`}
+        >
+          {isBm ? "Pembayaran, Resit & Sekatan" : "Payment, Receipt & Hold"}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab("FEEDBACK")}
+          className={`rounded-xl px-4 py-2 text-xs font-extrabold ${
+            activeSubTab === "FEEDBACK"
+              ? "bg-amber-600 text-white"
+              : "border border-slate-200 bg-white text-slate-700"
+          }`}
+        >
+          {isBm ? "Ruang Aduan, Review & WhatsApp" : "Complaints, Review & WhatsApp"}
+        </button>
       </div>
 
       {statusMsg && (
@@ -443,61 +670,8 @@ export function ScheduleSection({
         </div>
       )}
 
-      {activeSubTab === "LIST" ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="text-sm font-extrabold text-slate-900">
-            {isInstructorView
-              ? isBm
-                ? `Senarai Tempahan Pengajar (${periodLabelText})`
-                : `Instructor Bookings (${periodLabelText})`
-              : isBm
-              ? `Senarai Tempahan Mengikut Tarikh (${selectedDate})`
-              : `Bookings List by Date (${selectedDate})`}
-          </h3>
-
-          {filteredBookings.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-500">
-              {isBm
-                ? "Tiada tempahan direkodkan pada tarikh/tempoh ini."
-                : "No bookings recorded for this date or period."}
-            </p>
-          ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-slate-600">
-                    <th className="py-2 pr-3 font-bold">Tarikh</th>
-                    <th className="py-2 pr-3 font-bold">Masa</th>
-                    <th className="py-2 pr-3 font-bold">Pengajar</th>
-                    <th className="py-2 pr-3 font-bold">Jenis</th>
-                    <th className="py-2 pr-3 font-bold">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredBookings.map((b) => (
-                    <tr key={b.id} className="border-b border-slate-100">
-                      <td className="py-2 pr-3 font-mono">{b.booking_date}</td>
-                      <td className="py-2 pr-3 font-mono">
-                        {b.start_time.slice(0, 5)}–{b.end_time.slice(0, 5)} ({b.duration_hours}j)
-                      </td>
-                      <td className="py-2 pr-3 font-semibold">
-                        {(b.instructor_id && instructorNameMap.get(b.instructor_id)) ||
-                          (b.instructor_id ? b.instructor_id.slice(0, 8) : "-")}
-                      </td>
-                      <td className="py-2 pr-3">{b.booking_kind}</td>
-                      <td className="py-2 pr-3">
-                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                          {b.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      ) : (
+      {/* TAB 1: JADUAL & TEMPAHAN */}
+      {activeSubTab === "BOOK" && (
         <div className="space-y-5">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-sm font-extrabold text-slate-900">
@@ -759,6 +933,142 @@ export function ScheduleSection({
           )}
         </div>
       )}
-    </div>
-  );
-}
+
+      {/* TAB 2: SENARAI TEMPAHAN */}
+      {activeSubTab === "LIST" && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <h3 className="text-sm font-extrabold text-slate-900">
+            {isInstructorView
+              ? isBm
+                ? `Senarai Tempahan Pengajar (${periodLabelText})`
+                : `Instructor Bookings (${periodLabelText})`
+              : isBm
+              ? `Senarai Tempahan Mengikut Tarikh (${selectedDate})`
+              : `Bookings List by Date (${selectedDate})`}
+          </h3>
+
+          {filteredBookings.length === 0 ? (
+            <p className="mt-3 text-xs text-slate-500">
+              {isBm
+                ? "Tiada tempahan direkodkan pada tarikh/tempoh ini."
+                : "No bookings recorded for this date or period."}
+            </p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-600">
+                    <th className="py-2 pr-3 font-bold">Tarikh</th>
+                    <th className="py-2 pr-3 font-bold">Masa</th>
+                    <th className="py-2 pr-3 font-bold">Pengajar</th>
+                    <th className="py-2 pr-3 font-bold">Jenis</th>
+                    <th className="py-2 pr-3 font-bold">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredBookings.map((b) => (
+                    <tr key={b.id} className="border-b border-slate-100">
+                      <td className="py-2 pr-3 font-mono">{b.booking_date}</td>
+                      <td className="py-2 pr-3 font-mono">
+                        {b.start_time.slice(0, 5)}–{b.end_time.slice(0, 5)} ({b.duration_hours}j)
+                      </td>
+                      <td className="py-2 pr-3 font-semibold">
+                        {(b.instructor_id && instructorNameMap.get(b.instructor_id)) ||
+                          (b.instructor_id ? b.instructor_id.slice(0, 8) : "-")}
+                      </td>
+                      <td className="py-2 pr-3">{b.booking_kind}</td>
+                      <td className="py-2 pr-3">
+                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                          {b.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: PEMBAYARAN, RESIT & SEKATAN */}
+      {activeSubTab === "PAYMENT" && (
+        <div className="space-y-5">
+          <PaymentGatePanel
+            lang={lang}
+            role={role}
+            candidateCategory={candidateCategory}
+            enrollmentId={enrollmentId}
+            setEnrollmentId={setEnrollmentId}
+            candidateId={candidateId}
+            setCandidateId={setCandidateId}
+            enrollments={enrollments}
+            externalAddOns={externalAddOns}
+          />
+
+          <div className="grid gap-5 md:grid-cols-2">
+            {/* Penjanaan Resit */}
+            <form
+              onSubmit={handleIssueReceipt}
+              className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+            >
+              <h3 className="text-sm font-extrabold text-slate-900">
+                {isBm ? "Rekod Bayaran & Jana Resit" : "Payment & Receipt Generator"}
+              </h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Jumlah (RM)" : "Amount (RM)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Kaedah" : "Method"}
+                  </label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="QR / FPX">QR / FPX</option>
+                    <option value="TUNAI / CASH">Tunai / Cash</option>
+                    <option value="BANK TRANSFER">Bank Transfer</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700">
+                  {isBm ? "Catatan Resit" : "Receipt Notes"}
+                </label>
+                <input
+                  type="text"
+                  value={paymentNotes}
+                  onChange={(e) => setPaymentNotes(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white"
+              >
+                {isBm ? "Jana Resit Bayaran" : "Generate Receipt"}
+              </button>
+
+              {receipts.length > 0 && (
+                <div className="mt-3 space-y-2 border-t border-slate-100 pt-3">
+                  {receipts.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950"
+                    >
+                      <div className="font-extrabold">
+                        {rec.refNo} • RM {rec.amountRm.toFixed(2)} ({rec.method})
+                      </div>
+                      <div className="text-[1
