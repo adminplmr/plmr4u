@@ -82,35 +82,22 @@ function getScopeRange(
   if (scope === "DATE") {
     return { startIso: anchorIso, endIso: anchorIso };
   }
-
   const base = parseIsoDate(anchorIso);
-
   if (scope === "WEEK") {
     const dayOfWeek = base.getDay();
     const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
     const monday = new Date(base.getFullYear(), base.getMonth(), base.getDate() + diffToMonday);
     const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-    return {
-      startIso: formatDateLocal(monday),
-      endIso: formatDateLocal(sunday),
-    };
+    return { startIso: formatDateLocal(monday), endIso: formatDateLocal(sunday) };
   }
-
   if (scope === "MONTH") {
     const firstDay = new Date(base.getFullYear(), base.getMonth(), 1);
     const lastDay = new Date(base.getFullYear(), base.getMonth() + 1, 0);
-    return {
-      startIso: formatDateLocal(firstDay),
-      endIso: formatDateLocal(lastDay),
-    };
+    return { startIso: formatDateLocal(firstDay), endIso: formatDateLocal(lastDay) };
   }
-
   const firstOfYear = new Date(base.getFullYear(), 0, 1);
   const lastOfYear = new Date(base.getFullYear(), 11, 31);
-  return {
-    startIso: formatDateLocal(firstOfYear),
-    endIso: formatDateLocal(lastOfYear),
-  };
+  return { startIso: formatDateLocal(firstOfYear), endIso: formatDateLocal(lastOfYear) };
 }
 
 function getDatesInRange(startIso: string, daysCount: number): string[] {
@@ -146,11 +133,8 @@ export function ScheduleSection({
   const [selectedSlotStart, setSelectedSlotStart] = useState<string>("");
   const [bookingKind, setBookingKind] = useState<string>("CIRCUIT");
   const [activeSubTab, setActiveSubTab] = useState<"BOOK" | "LIST">("BOOK");
-
   const [submitting, setSubmitting] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
-    null
-  );
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   useEffect(() => {
     if (isInstructorView && !hasInitializedInstructor) {
@@ -191,17 +175,12 @@ export function ScheduleSection({
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
       if (isInstructorView) {
-        if (b.booking_date < effectiveStartDate || b.booking_date > effectiveEndDate) {
-          return false;
-        }
+        if (b.booking_date < effectiveStartDate || b.booking_date > effectiveEndDate) return false;
         if (selectedInstructorId && b.instructor_id !== selectedInstructorId) return false;
         return true;
       }
-
       if (selectedDate && b.booking_date !== selectedDate) return false;
-      if (candidateId && role === "CANDIDATE" && b.candidate_id !== candidateId) {
-        return false;
-      }
+      if (candidateId && role === "CANDIDATE" && b.candidate_id !== candidateId) return false;
       return true;
     });
   }, [
@@ -250,9 +229,7 @@ export function ScheduleSection({
     if (durationHours <= 1) return true;
     for (let offset = 0; offset < durationHours; offset++) {
       const target = ALL_SLOTS[slotIndex + offset];
-      if (!target || target.isBreak) {
-        return false;
-      }
+      if (!target || target.isBreak) return false;
     }
     return true;
   }
@@ -336,7 +313,7 @@ export function ScheduleSection({
             return (
               <div
                 key={slot.start}
-                className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-center"
+                className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-center"
               >
                 <div className="text-xs font-extrabold text-rose-900">{slot.label}</div>
                 <div className="text-[11px] font-medium text-rose-700">{slot.sub}</div>
@@ -366,7 +343,7 @@ export function ScheduleSection({
             return (
               <div
                 key={slot.start}
-                className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/30 p-3 text-center opacity-70"
+                className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50 p-3 text-center opacity-70"
               >
                 <div className="text-xs font-bold text-slate-400">{slot.label}</div>
                 <div className="text-[11px] text-slate-400">{slot.sub}</div>
@@ -381,7 +358,7 @@ export function ScheduleSection({
             return (
               <div
                 key={slot.start}
-                className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3 text-center"
+                className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-center"
               >
                 <div className="text-xs font-extrabold text-emerald-950">{slot.label}</div>
                 <div className="text-[11px] font-medium text-emerald-800">{slot.sub}</div>
@@ -400,25 +377,15 @@ export function ScheduleSection({
                 setSelectedInstructorId(inst.id);
                 setSelectedSlotStart(slot.start);
               }}
-              className={`rounded-xl border p-3 text-center transition ${
+              className={`rounded-xl border p-3 text-center ${
                 isSelected
-                  ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
-                  : "border-emerald-300 bg-emerald-50/60 text-emerald-950 hover:bg-emerald-100"
+                  ? "border-indigo-600 bg-indigo-600 text-white"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-950"
               }`}
             >
               <div className="text-xs font-extrabold">{slot.label}</div>
-              <div
-                className={`text-[11px] font-medium ${
-                  isSelected ? "text-indigo-100" : "text-emerald-800"
-                }`}
-              >
-                {slot.sub}
-              </div>
-              <div
-                className={`mt-1 text-[11px] font-bold ${
-                  isSelected ? "text-white" : "text-emerald-700"
-                }`}
-              >
+              <div className="text-[11px] opacity-85">{slot.sub}</div>
+              <div className="mt-1 text-[11px] font-bold">
                 {isBm ? `Tempah (${durationHours}j)` : `Book (${durationHours}h)`}
               </div>
             </button>
@@ -430,7 +397,6 @@ export function ScheduleSection({
 
   return (
     <div className="space-y-5">
-      {/* Tab Dalaman */}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -533,7 +499,6 @@ export function ScheduleSection({
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Panel Penapis */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="text-sm font-extrabold text-slate-900">
               {isInstructorView
@@ -574,18 +539,10 @@ export function ScheduleSection({
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                   >
-                    <option value="DATE">
-                      {isBm ? "Ikut Tarikh" : "By Date"}
-                    </option>
-                    <option value="WEEK">
-                      {isBm ? "Minggu" : "Week"}
-                    </option>
-                    <option value="MONTH">
-                      {isBm ? "Bulan" : "Month"}
-                    </option>
-                    <option value="YEAR">
-                      {isBm ? "Tahun" : "Year"}
-                    </option>
+                    <option value="DATE">{isBm ? "Ikut Tarikh" : "By Date"}</option>
+                    <option value="WEEK">{isBm ? "Minggu" : "Week"}</option>
+                    <option value="MONTH">{isBm ? "Bulan" : "Month"}</option>
+                    <option value="YEAR">{isBm ? "Tahun" : "Year"}</option>
                   </select>
                 </div>
               ) : (
@@ -625,9 +582,7 @@ export function ScheduleSection({
                   }}
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
                 >
-                  <option value="">
-                    {isBm ? "Semua Pengajar" : "All Instructors"}
-                  </option>
+                  <option value="">{isBm ? "Semua Pengajar" : "All Instructors"}</option>
                   {instructors.map((inst) => (
                     <option key={inst.id} value={inst.id}>
                       {inst.display_name}
@@ -638,17 +593,15 @@ export function ScheduleSection({
             </div>
 
             {isInstructorView && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-700">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
                 <div>
-                  <span className="font-bold">
-                    {isBm ? "Julat Dipaparkan: " : "Showing Range: "}
-                  </span>
+                  <span className="font-bold">{isBm ? "Julat: " : "Range: "}</span>
                   <span className="font-extrabold text-indigo-700">{periodLabelText}</span>
                 </div>
                 <span className="font-semibold text-slate-600">
                   {isBm
-                    ? `Jumlah Tempahan Dalam Tempoh: ${filteredBookings.length}`
-                    : `Bookings in Period: ${filteredBookings.length}`}
+                    ? `Jumlah Tempahan: ${filteredBookings.length}`
+                    : `Bookings: ${filteredBookings.length}`}
                 </span>
               </div>
             )}
@@ -671,15 +624,12 @@ export function ScheduleSection({
                   </select>
                 </div>
                 <div className="flex items-end text-xs text-slate-500">
-                  {isBm
-                    ? `Kategori aktif: ${candidateCategory}`
-                    : `Active category: ${candidateCategory}`}
+                  {isBm ? `Kategori aktif: ${candidateCategory}` : `Category: ${candidateCategory}`}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Grid Keseluruhan Jadual Slot Masa */}
           {loading ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
               {isBm ? "Memuatkan jadual..." : "Loading schedule..."}
@@ -731,9 +681,9 @@ export function ScheduleSection({
                           return (
                             <div
                               key={dayStr}
-                              className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5"
+                              className="rounded-xl border border-slate-100 bg-slate-50 p-3"
                             >
-                              <div className="mb-2.5 flex items-center justify-between text-xs font-extrabold text-slate-800">
+                              <div className="mb-2 flex items-center justify-between text-xs font-extrabold text-slate-800">
                                 <span>Tarikh: {dayStr}</span>
                                 <span className="text-[11px] font-bold text-slate-500">
                                   {dayBookingsCount > 0
@@ -747,7 +697,7 @@ export function ScheduleSection({
                         })}
                       </div>
                     ) : (
-                      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                      <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
                         <div className="text-xs font-extrabold text-slate-800">
                           {isBm
                             ? `Ringkasan Jadual ${periodLabelText}`
@@ -756,8 +706,8 @@ export function ScheduleSection({
                         {instPeriodBookings.length === 0 ? (
                           <p className="mt-2 text-xs text-slate-500">
                             {isBm
-                              ? `Tiada tempahan calon direkodkan dalam julat ${periodLabelText}. Pilih "Ikut Tarikh" pada dropdown untuk melihat slot bagi mana-mana tarikh tertentu.`
-                              : `No candidate bookings recorded in ${periodLabelText}. Select "By Date" in the dropdown to inspect slots for a specific date.`}
+                              ? `Tiada tempahan calon direkodkan dalam julat ${periodLabelText}. Pilih "Ikut Tarikh" pada dropdown untuk melihat slot bagi tarikh tertentu.`
+                              : `No candidate bookings recorded in ${periodLabelText}. Select "By Date" to inspect a specific date.`}
                           </p>
                         ) : (
                           <div className="mt-3 flex flex-wrap gap-2">
@@ -780,8 +730,35 @@ export function ScheduleSection({
             </div>
           )}
 
-          {/* Butang Sahkan Tempahan (Hanya untuk mod BOOKING) */}
           {!isInstructorView && selectedSlotStart && selectedInstructorId && (
             <form
               onSubmit={handleConfirmBooking}
-              className="flex flex-wrap items-center justify-between
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4"
+            >
+              <div className="text-xs text-indigo-950">
+                <span className="font-bold">{isBm ? "Slot Terpilih: " : "Selected: "}</span>
+                <span className="font-extrabold">
+                  {instructorNameMap.get(selectedInstructorId) || ""} • {selectedDate} •{" "}
+                  {selectedSlotStart} ({durationHours}j)
+                </span>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-extrabold text-white"
+              >
+                {submitting
+                  ? isBm
+                    ? "Menyimpan..."
+                    : "Saving..."
+                  : isBm
+                  ? "Sahkan Tempahan"
+                  : "Confirm Booking"}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
