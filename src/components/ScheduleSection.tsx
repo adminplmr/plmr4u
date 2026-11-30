@@ -50,6 +50,98 @@ interface ReceiptRecord {
   notes: string;
 }
 
+interface PackageCatalogItem {
+  id: string;
+  code: string;
+  titleBm: string;
+  titleEn: string;
+  categoryLabel: string;
+  plmrPriceRm: number;
+  partnerPriceRm: number;
+  descBm: string;
+  descEn: string;
+  defaultBookingKind: string;
+}
+
+interface TransportOptionItem {
+  id: string;
+  labelBm: string;
+  labelEn: string;
+  feeRm: number;
+}
+
+const TRANSPORT_OPTIONS: TransportOptionItem[] = [
+  {
+    id: "tr-self",
+    labelBm: "Sendiri / Hadir ke Pusat Latihan",
+    labelEn: "Self / Attend at Training Center",
+    feeRm: 0,
+  },
+  {
+    id: "tr-local",
+    labelBm: "Pengangkutan Kawasan Sekitar (+RM 50.00)",
+    labelEn: "Local Area Transport (+RM 50.00)",
+    feeRm: 50,
+  },
+  {
+    id: "tr-extended",
+    labelBm: "Pengangkutan Luar Kawasan / Sesi JPJ (+RM 100.00)",
+    labelEn: "Extended / JPJ Session Transport (+RM 100.00)",
+    feeRm: 100,
+  },
+];
+
+const INITIAL_PACKAGE_CATALOG: PackageCatalogItem[] = [
+  {
+    id: "pkg-d",
+    code: "LESEN D",
+    titleBm: "Pakej Lesen Memandu Kereta (Kelas D)",
+    titleEn: "Car Driving License Package (Class D)",
+    categoryLabel: "D (Manual)",
+    plmrPriceRm: 1650,
+    partnerPriceRm: 1500,
+    descBm: "KPP01, KPP02 (Litar), KPP03 (Jalan Raya) & ujian praktikal JPJ.",
+    descEn: "KPP01, KPP02 (Circuit), KPP03 (Road) & JPJ practical test.",
+    defaultBookingKind: "CIRCUIT",
+  },
+  {
+    id: "pkg-da",
+    code: "LESEN DA",
+    titleBm: "Pakej Lesen Memandu Kereta Auto (Kelas DA)",
+    titleEn: "Auto Car Driving License Package (Class DA)",
+    categoryLabel: "DA (Auto)",
+    plmrPriceRm: 1750,
+    partnerPriceRm: 1600,
+    descBm: "KPP01, latihan litar & jalan raya transmisi automatik serta ujian JPJ.",
+    descEn: "KPP01, auto circuit & road training plus JPJ test.",
+    defaultBookingKind: "ROAD",
+  },
+  {
+    id: "pkg-b2",
+    code: "LESEN B2",
+    titleBm: "Pakej Lesen Motosikal (Kelas B2 ≤ 250cc)",
+    titleEn: "Motorcycle License Package (Class B2 ≤ 250cc)",
+    categoryLabel: "B2",
+    plmrPriceRm: 650,
+    partnerPriceRm: 580,
+    descBm: "Latihan litar motosikal & ujian JPJ mengikut silibus semasa.",
+    descEn: "Motorcycle circuit training & JPJ test per current syllabus.",
+    defaultBookingKind: "KPP02",
+  },
+  {
+    id: "pkg-b-full",
+    code: "LESEN B",
+    titleBm: "Pakej Lesen Motosikal Kuasa Tinggi (Kelas B)",
+    titleEn: "Full Motorcycle License Package (Class B)",
+    categoryLabel: "B (>500cc)",
+    plmrPriceRm: 1200,
+    partnerPriceRm: 1080,
+    descBm: "Latihan pengendalian motosikal berkuasa tinggi & sesi ujian JPJ.",
+    descEn: "High-powered motorcycle handling & JPJ test session.",
+    defaultBookingKind: "KPP03",
+  },
+];
+
 const ALL_SLOTS = [
   { start: "08:00", end: "09:00", label: "08:00–09:00", sub: "8:00 AM–9:00 AM", isBreak: false },
   { start: "09:00", end: "10:00", label: "09:00–10:00", sub: "9:00 AM–10:00 AM", isBreak: false },
@@ -118,6 +210,18 @@ function getDatesInRange(startIso: string, daysCount: number): string[] {
   return arr;
 }
 
+function isPartnerCategory(category: unknown): boolean {
+  const normalized = String(category || "").toUpperCase();
+  return normalized.includes("RAKAN") || normalized.includes("PARTNER");
+}
+
+function formatRm(amount: number): string {
+  return `RM ${amount.toLocaleString("en-MY", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function ScheduleSection({
   lang,
   role,
@@ -148,9 +252,32 @@ export function ScheduleSection({
   const [hasInitializedInstructor, setHasInitializedInstructor] = useState<boolean>(false);
   const [selectedSlotStart, setSelectedSlotStart] = useState<string>("");
   const [bookingKind, setBookingKind] = useState<string>("CIRCUIT");
-  const [activeSubTab, setActiveSubTab] = useState<"BOOK" | "LIST" | "PAYMENT" | "FEEDBACK">(
-    "BOOK"
-  );
+
+  // Katalog, Tambah Pakej, Harga Mengikut Kategori & Pengangkutan
+  const [packages, setPackages] = useState<PackageCatalogItem[]>(INITIAL_PACKAGE_CATALOG);
+  const [selectedPackageId, setSelectedPackageId] = useState<string>(INITIAL_PACKAGE_CATALOG[0].id);
+  const [pricingTierOverride, setPricingTierOverride] = useState<
+    "AUTO" | "PLMR" | "RAKAN_NIAGA"
+  >("AUTO");
+  const [selectedTransportId, setSelectedTransportId] = useState<string>(TRANSPORT_OPTIONS[0].id);
+
+  // Borang tambah pakej baharu (Admin / Superadmin)
+  const [newPkgCode, setNewPkgCode] = useState<string>("");
+  const [newPkgTitle, setNewPkgTitle] = useState<string>("");
+  const [newPkgCategory, setNewPkgCategory] = useState<string>("D");
+  const [newPkgPlmrPrice, setNewPkgPlmrPrice] = useState<string>("1650");
+  const [newPkgPartnerPrice, setNewPkgPartnerPrice] = useState<string>("1500");
+  const [newPkgDesc, setNewPkgDesc] = useState<string>("");
+  const [newPkgKind, setNewPkgKind] = useState<string>("CIRCUIT");
+
+  // Borang edit harga pakej sedia ada (Admin / Superadmin)
+  const [editingPackageId, setEditingPackageId] = useState<string | null>(null);
+  const [editPlmrPrice, setEditPlmrPrice] = useState<string>("");
+  const [editPartnerPrice, setEditPartnerPrice] = useState<string>("");
+
+  const [activeSubTab, setActiveSubTab] = useState<
+    "BOOK" | "LIST" | "CATALOG" | "PAYMENT" | "FEEDBACK"
+  >("BOOK");
 
   // Sekatan & Penalti
   const [isRestricted, setIsRestricted] = useState<boolean>(false);
@@ -159,7 +286,9 @@ export function ScheduleSection({
   const [penaltyNote, setPenaltyNote] = useState<string>("");
 
   // Pembayaran & Resit
-  const [paidAmount, setPaidAmount] = useState<string>("100");
+  const [paidAmount, setPaidAmount] = useState<string>(
+    String(INITIAL_PACKAGE_CATALOG[0].plmrPriceRm)
+  );
   const [paymentMethod, setPaymentMethod] = useState<string>("QR / FPX");
   const [paymentNotes, setPaymentNotes] = useState<string>("");
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
@@ -179,6 +308,41 @@ export function ScheduleSection({
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
+
+  const effectiveIsPartner = useMemo(() => {
+    if (isStaff) {
+      if (pricingTierOverride === "RAKAN_NIAGA") return true;
+      if (pricingTierOverride === "PLMR") return false;
+    }
+    return isPartnerCategory(candidateCategory);
+  }, [isStaff, pricingTierOverride, candidateCategory]);
+
+  const activeTierLabel = useMemo(() => {
+    if (effectiveIsPartner) {
+      return isBm ? "Calon Rakan Niaga" : "Business Partner Candidate";
+    }
+    return isBm ? "Calon PLMR" : "PLMR Candidate";
+  }, [effectiveIsPartner, isBm]);
+
+  const activeTransport = useMemo(() => {
+    return TRANSPORT_OPTIONS.find((t) => t.id === selectedTransportId) || TRANSPORT_OPTIONS[0];
+  }, [selectedTransportId]);
+
+  function getPackageBasePriceForActiveTier(pkg: PackageCatalogItem): number {
+    return effectiveIsPartner ? pkg.partnerPriceRm : pkg.plmrPriceRm;
+  }
+
+  function getPackageTotalWithTransport(pkg: PackageCatalogItem): number {
+    return getPackageBasePriceForActiveTier(pkg) + activeTransport.feeRm;
+  }
+
+  useEffect(() => {
+    const activePkg = packages.find((p) => p.id === selectedPackageId) || packages[0];
+    if (activePkg) {
+      setPaidAmount(String(getPackageTotalWithTransport(activePkg)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveIsPartner, selectedPackageId, packages, activeTransport]);
 
   useEffect(() => {
     if (isInstructorView && !hasInitializedInstructor) {
@@ -296,6 +460,122 @@ export function ScheduleSection({
     return true;
   }
 
+  function handleAddNewPackage(e: React.FormEvent) {
+    e.preventDefault();
+    setStatusMsg(null);
+    if (!isStaff) return;
+
+    const titleTrim = newPkgTitle.trim();
+    const codeTrim = (newPkgCode.trim() || titleTrim.toUpperCase()).slice(0, 24);
+    const plmrNum = Number(newPkgPlmrPrice);
+    const partnerNum = Number(newPkgPartnerPrice);
+
+    if (!titleTrim) {
+      setStatusMsg({
+        type: "err",
+        text: isBm ? "Sila masukkan nama pakej baharu." : "Please enter a new package name.",
+      });
+      return;
+    }
+
+    if (Number.isNaN(plmrNum) || plmrNum < 0 || Number.isNaN(partnerNum) || partnerNum < 0) {
+      setStatusMsg({
+        type: "err",
+        text: isBm
+          ? "Sila masukkan harga Calon PLMR & Calon Rakan Niaga yang sah."
+          : "Enter valid PLMR and Business Partner prices.",
+      });
+      return;
+    }
+
+    const created: PackageCatalogItem = {
+      id: `pkg-${Date.now()}`,
+      code: codeTrim || "PAKEJ BARU",
+      titleBm: titleTrim,
+      titleEn: titleTrim,
+      categoryLabel: newPkgCategory.trim() || "Umum",
+      plmrPriceRm: plmrNum,
+      partnerPriceRm: partnerNum,
+      descBm:
+        newPkgDesc.trim() ||
+        (isBm ? "Pakej latihan memandu PLMR." : "PLMR driving training package."),
+      descEn:
+        newPkgDesc.trim() ||
+        (isBm ? "Pakej latihan memandu PLMR." : "PLMR driving training package."),
+      defaultBookingKind: newPkgKind,
+    };
+
+    setPackages((prev) => [...prev, created]);
+    setSelectedPackageId(created.id);
+    setNewPkgCode("");
+    setNewPkgTitle("");
+    setNewPkgDesc("");
+    setStatusMsg({
+      type: "ok",
+      text: isBm
+        ? `Pakej "${created.titleBm}" berjaya ditambah ke katalog.`
+        : `Package "${created.titleEn}" added to catalog.`,
+    });
+  }
+
+  function startEditingPackage(pkg: PackageCatalogItem) {
+    if (!isStaff) return;
+    setEditingPackageId(pkg.id);
+    setEditPlmrPrice(String(pkg.plmrPriceRm));
+    setEditPartnerPrice(String(pkg.partnerPriceRm));
+    setStatusMsg(null);
+  }
+
+  function handleSavePackagePrices(pkgId: string) {
+    if (!isStaff) return;
+    const nextPlmr = Number(editPlmrPrice);
+    const nextPartner = Number(editPartnerPrice);
+    if (Number.isNaN(nextPlmr) || nextPlmr < 0 || Number.isNaN(nextPartner) || nextPartner < 0) {
+      setStatusMsg({
+        type: "err",
+        text: isBm
+          ? "Sila masukkan harga yang sah (0 atau lebih) untuk Calon PLMR dan Calon Rakan Niaga."
+          : "Enter valid non-negative prices for PLMR and Business Partner candidates.",
+      });
+      return;
+    }
+
+    setPackages((prev) =>
+      prev.map((item) =>
+        item.id === pkgId
+          ? { ...item, plmrPriceRm: nextPlmr, partnerPriceRm: nextPartner }
+          : item
+      )
+    );
+    setEditingPackageId(null);
+    setStatusMsg({
+      type: "ok",
+      text: isBm
+        ? "Harga pakej (Calon PLMR & Calon Rakan Niaga) berjaya dikemaskini."
+        : "Package prices (PLMR & Business Partner) updated.",
+    });
+  }
+
+  function handleSelectPackageForBooking(pkg: PackageCatalogItem) {
+    const totalPrice = getPackageTotalWithTransport(pkg);
+    const trLabel = isBm ? activeTransport.labelBm : activeTransport.labelEn;
+    setSelectedPackageId(pkg.id);
+    setBookingKind(pkg.defaultBookingKind);
+    setPaidAmount(String(totalPrice));
+    setPaymentNotes(`${pkg.code} (${activeTierLabel}) • ${trLabel}`);
+    setActiveSubTab("BOOK");
+    setStatusMsg({
+      type: "ok",
+      text: isBm
+        ? `Pakej dipilih: ${pkg.titleBm} (${activeTierLabel}, ${trLabel} — Jumlah: ${formatRm(
+            totalPrice
+          )}).`
+        : `Selected package: ${pkg.titleEn} (${activeTierLabel}, ${trLabel} — Total: ${formatRm(
+            totalPrice
+          )}).`,
+    });
+  }
+
   function handleIssueReceipt(e: React.FormEvent) {
     e.preventDefault();
     setStatusMsg(null);
@@ -308,14 +588,17 @@ export function ScheduleSection({
       return;
     }
 
+    const trLabel = isBm ? activeTransport.labelBm : activeTransport.labelEn;
     const newRec: ReceiptRecord = {
       id: `${Date.now()}`,
       refNo: `RESIT-${Math.floor(100000 + Math.random() * 900000)}`,
       dateIso: getTodayIso(),
-      candidateLabel: candidateId || enrollmentId || role,
+      candidateLabel: `${candidateId || enrollmentId || role} (${activeTierLabel})`,
       amountRm: amt,
       method: paymentMethod,
-      notes: paymentNotes.trim() || (isBm ? "Bayaran tempahan / pakej" : "Booking / package payment"),
+      notes:
+        paymentNotes.trim() ||
+        `${isBm ? "Bayaran tempahan / pakej" : "Booking / package payment"} • ${trLabel}`,
     };
 
     setReceipts((prev) => [newRec, ...prev]);
@@ -323,8 +606,8 @@ export function ScheduleSection({
     setStatusMsg({
       type: "ok",
       text: isBm
-        ? `Resit ${newRec.refNo} (RM ${amt.toFixed(2)}) berjaya dijana.`
-        : `Receipt ${newRec.refNo} (RM ${amt.toFixed(2)}) generated.`,
+        ? `Resit ${newRec.refNo} (${formatRm(amt)}) berjaya dijana.`
+        : `Receipt ${newRec.refNo} (${formatRm(amt)}) generated.`,
     });
   }
 
@@ -351,8 +634,8 @@ export function ScheduleSection({
     setStatusMsg({
       type: "ok",
       text: isBm
-        ? `Caj penalti RM ${amt.toFixed(2)} berjaya ditambah.`
-        : `Penalty fee RM ${amt.toFixed(2)} added.`,
+        ? `Caj penalti ${formatRm(amt)} berjaya ditambah.`
+        : `Penalty fee ${formatRm(amt)} added.`,
     });
   }
 
@@ -637,6 +920,18 @@ export function ScheduleSection({
 
         <button
           type="button"
+          onClick={() => setActiveSubTab("CATALOG")}
+          className={`rounded-xl px-4 py-2 text-xs font-extrabold ${
+            activeSubTab === "CATALOG"
+              ? "bg-sky-600 text-white"
+              : "border border-slate-200 bg-white text-slate-700"
+          }`}
+        >
+          {isBm ? "Katalog, Pakej & Pengangkutan" : "Catalog, Packages & Transport"}
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveSubTab("PAYMENT")}
           className={`rounded-xl px-4 py-2 text-xs font-extrabold ${
             activeSubTab === "PAYMENT"
@@ -669,6 +964,388 @@ export function ScheduleSection({
           }`}
         >
           {statusMsg.text}
+        </div>
+      )}
+
+      {activeSubTab === "CATALOG" && (
+        <div className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-extrabold text-slate-900">
+                {isStaff
+                  ? isBm
+                    ? "Katalog Pakej, Harga Mengikut Kategori & Pengangkutan"
+                    : "Package Catalog, Tier Pricing & Transport Options"
+                  : isBm
+                  ? `Katalog & Harga Pakej (${activeTierLabel})`
+                  : `Package Catalog & Pricing (${activeTierLabel})`}
+              </h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {isBm
+                  ? `Kategori aktif: ${activeTierLabel} • Pengangkutan: ${activeTransport.labelBm}`
+                  : `Active tier: ${activeTierLabel} • Transport: ${activeTransport.labelEn}`}
+              </p>
+            </div>
+
+            {isStaff && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-600">
+                  {isBm ? "Paparan Kategori:" : "View Tier:"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPricingTierOverride("AUTO")}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    pricingTierOverride === "AUTO"
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPricingTierOverride("PLMR")}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    pricingTierOverride === "PLMR"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  Calon PLMR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPricingTierOverride("RAKAN_NIAGA")}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                    pricingTierOverride === "RAKAN_NIAGA"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  Calon Rakan Niaga
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Pilihan Pengangkutan */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-extrabold text-slate-900">
+                {isBm ? "Pilihan & Caj Pengangkutan" : "Transport Selection & Fee"}
+              </label>
+              <span className="text-xs font-extrabold text-emerald-700">
+                {isBm ? "Caj Pengangkutan: " : "Transport Fee: "}
+                {formatRm(activeTransport.feeRm)}
+              </span>
+            </div>
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+              {TRANSPORT_OPTIONS.map((tr) => {
+                const active = tr.id === selectedTransportId;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    onClick={() => setSelectedTransportId(tr.id)}
+                    className={`rounded-xl border p-3 text-left text-xs ${
+                      active
+                        ? "border-sky-600 bg-sky-600 font-extrabold text-white"
+                        : "border-slate-200 bg-white font-semibold text-slate-800"
+                    }`}
+                  >
+                    <div>{isBm ? tr.labelBm : tr.labelEn}</div>
+                    <div className="mt-1 opacity-85">{formatRm(tr.feeRm)}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Borang Tambah Pakej Baharu (Admin / Superadmin) */}
+          {isStaff && (
+            <form
+              onSubmit={handleAddNewPackage}
+              className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50/50 p-4"
+            >
+              <div className="text-xs font-extrabold text-slate-900">
+                {isBm
+                  ? "Tambah Pakej Baharu (Admin / Superadmin)"
+                  : "Add New Package (Admin / Superadmin)"}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Kod / Label" : "Code / Label"}
+                  </label>
+                  <input
+                    type="text"
+                    value={newPkgCode}
+                    onChange={(e) => setNewPkgCode(e.target.value)}
+                    placeholder="cth: LESEN D"
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Nama Pakej" : "Package Name"}
+                  </label>
+                  <input
+                    type="text"
+                    value={newPkgTitle}
+                    onChange={(e) => setNewPkgTitle(e.target.value)}
+                    placeholder={isBm ? "cth: Pakej Lesen Memandu D" : "e.g. Class D License Package"}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Kategori Lesen" : "License Category"}
+                  </label>
+                  <input
+                    type="text"
+                    value={newPkgCategory}
+                    onChange={(e) => setNewPkgCategory(e.target.value)}
+                    placeholder="cth: D / DA / B2"
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Harga Calon PLMR (RM)" : "PLMR Price (RM)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={newPkgPlmrPrice}
+                    onChange={(e) => setNewPkgPlmrPrice(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Harga Rakan Niaga (RM)" : "Partner Price (RM)"}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value={newPkgPartnerPrice}
+                    onChange={(e) => setNewPkgPartnerPrice(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Jenis Latihan Lalai" : "Default Kind"}
+                  </label>
+                  <select
+                    value={newPkgKind}
+                    onChange={(e) => setNewPkgKind(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="CIRCUIT">CIRCUIT</option>
+                    <option value="ROAD">ROAD</option>
+                    <option value="KPP02">KPP02</option>
+                    <option value="KPP03">KPP03</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "Catatan Ringkas" : "Short Notes"}
+                  </label>
+                  <input
+                    type="text"
+                    value={newPkgDesc}
+                    onChange={(e) => setNewPkgDesc(e.target.value)}
+                    placeholder={isBm ? "Pilihan / syarat pakej" : "Package notes"}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-extrabold text-white"
+              >
+                {isBm ? "+ Tambah Pakej ke Katalog" : "+ Add Package to Catalog"}
+              </button>
+            </form>
+          )}
+
+          {/* Senarai Kad Pakej */}
+          <div className="grid gap-4 md:grid-cols-2">
+            {packages.map((pkg) => {
+              const isChosen = selectedPackageId === pkg.id;
+              const isEditingThis = editingPackageId === pkg.id && isStaff;
+              const basePrice = getPackageBasePriceForActiveTier(pkg);
+              const totalWithTransport = getPackageTotalWithTransport(pkg);
+
+              return (
+                <div
+                  key={pkg.id}
+                  className={`flex flex-col justify-between rounded-2xl border p-4 ${
+                    isChosen ? "border-sky-500 bg-sky-50/40" : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-extrabold text-white">
+                        {pkg.code}
+                      </span>
+                      <span className="text-xs font-bold text-slate-500">{pkg.categoryLabel}</span>
+                    </div>
+
+                    <h3 className="mt-3 text-sm font-extrabold text-slate-900">
+                      {isBm ? pkg.titleBm : pkg.titleEn}
+                    </h3>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {isBm ? pkg.descBm : pkg.descEn}
+                    </p>
+
+                    {isStaff ? (
+                      <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                        <div
+                          className={`rounded-lg p-2 ${
+                            !effectiveIsPartner ? "bg-indigo-100 ring-1 ring-indigo-400" : "bg-white"
+                          }`}
+                        >
+                          <div className="font-bold text-slate-600">
+                            {isBm ? "Harga Calon PLMR" : "PLMR Candidate"}
+                          </div>
+                          <div className="mt-0.5 text-sm font-extrabold text-indigo-700">
+                            {formatRm(pkg.plmrPriceRm)}
+                          </div>
+                        </div>
+
+                        <div
+                          className={`rounded-lg p-2 ${
+                            effectiveIsPartner
+                              ? "bg-emerald-100 ring-1 ring-emerald-400"
+                              : "bg-white"
+                          }`}
+                        >
+                          <div className="font-bold text-slate-600">
+                            {isBm ? "Harga Calon Rakan Niaga" : "Business Partner"}
+                          </div>
+                          <div className="mt-0.5 text-sm font-extrabold text-emerald-700">
+                            {formatRm(pkg.partnerPriceRm)}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+                        <div className="font-bold text-slate-600">
+                          {isBm
+                            ? effectiveIsPartner
+                              ? "Harga Calon Rakan Niaga"
+                              : "Harga Calon PLMR"
+                            : effectiveIsPartner
+                            ? "Business Partner Candidate Price"
+                            : "PLMR Candidate Price"}
+                        </div>
+                        <div
+                          className={`mt-0.5 text-sm font-extrabold ${
+                            effectiveIsPartner ? "text-emerald-700" : "text-indigo-700"
+                          }`}
+                        >
+                          {formatRm(basePrice)}
+                        </div>
+                      </div>
+                    )}
+
+                    {isEditingThis && (
+                      <div className="mt-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+                        <div className="text-xs font-extrabold text-amber-950">
+                          {isBm
+                            ? "Edit Harga Pakej (Admin / Superadmin)"
+                            : "Edit Package Prices (Admin / Superadmin)"}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700">
+                              {isBm ? "Calon PLMR (RM)" : "PLMR (RM)"}
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editPlmrPrice}
+                              onChange={(e) => setEditPlmrPrice(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-slate-700">
+                              {isBm ? "Rakan Niaga (RM)" : "Partner (RM)"}
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={editPartnerPrice}
+                              onChange={(e) => setEditPartnerPrice(e.target.value)}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleSavePackagePrices(pkg.id)}
+                            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white"
+                          >
+                            {isBm ? "Simpan Harga" : "Save Prices"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPackageId(null)}
+                            className="rounded-lg bg-slate-200 px-3 py-1.5 text-xs font-extrabold text-slate-700"
+                          >
+                            {isBm ? "Batal" : "Cancel"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    <div className="text-xs text-slate-800">
+                      <div className="font-bold">
+                        {activeTierLabel}: {formatRm(basePrice)}
+                        {activeTransport.feeRm > 0
+                          ? ` + ${formatRm(activeTransport.feeRm)} (Pengangkutan)`
+                          : ""}
+                      </div>
+                      <div className="text-sm font-extrabold text-emerald-700">
+                        {isBm ? "Jumlah: " : "Total: "}
+                        {formatRm(totalWithTransport)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {isStaff && !isEditingThis && (
+                        <button
+                          type="button"
+                          onClick={() => startEditingPackage(pkg)}
+                          className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-extrabold text-amber-900"
+                        >
+                          {isBm ? "Edit Harga" : "Edit Price"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSelectPackageForBooking(pkg)}
+                        className="rounded-xl bg-sky-600 px-4 py-2 text-xs font-extrabold text-white"
+                      >
+                        {isBm ? "Pilih & Tempah" : "Select & Book"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -799,7 +1476,9 @@ export function ScheduleSection({
                   </select>
                 </div>
                 <div className="flex items-end text-xs text-slate-500">
-                  {isBm ? `Kategori aktif: ${candidateCategory}` : `Category: ${candidateCategory}`}
+                  {isBm
+                    ? `Kategori aktif: ${activeTierLabel} • Pengangkutan: ${activeTransport.labelBm}`
+                    : `Active tier: ${activeTierLabel} • Transport: ${activeTransport.labelEn}`}
                 </div>
               </div>
             )}
@@ -1008,7 +1687,9 @@ export function ScheduleSection({
               className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
             >
               <h3 className="text-sm font-extrabold text-slate-900">
-                {isBm ? "Rekod Bayaran & Jana Resit" : "Payment & Receipt Generator"}
+                {isBm
+                  ? `Rekod Bayaran & Jana Resit (${activeTierLabel})`
+                  : `Payment & Receipt Generator (${activeTierLabel})`}
               </h3>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
@@ -1064,7 +1745,7 @@ export function ScheduleSection({
                       className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950"
                     >
                       <div className="font-extrabold">
-                        {rec.refNo} • RM {rec.amountRm.toFixed(2)} ({rec.method})
+                        {rec.refNo} • {formatRm(rec.amountRm)} ({rec.method})
                       </div>
                       <div className="text-xs">
                         {rec.dateIso} • {rec.candidateLabel} • {rec.notes}
