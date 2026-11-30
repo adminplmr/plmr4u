@@ -129,9 +129,7 @@ export function ScheduleSection({
   loading,
   loggedInInstructorId,
   enrollmentId,
-  setEnrollmentId,
   candidateId,
-  setCandidateId,
   onBookingCreated,
   onUpdateInstructorRating,
   onAddReviewToSuperadmin,
@@ -370,7 +368,7 @@ export function ScheduleSection({
       onAddReviewToSuperadmin({
         instructorId: reviewInstructorId,
         instructorName: instructorNameMap.get(reviewInstructorId) || reviewInstructorId,
-        candidateId: candidateId || null,
+        candidateId: candidateId || "",
         candidateLabel: candidateId || role,
         stars: reviewStars,
         comment: reviewComment.trim(),
@@ -396,9 +394,9 @@ export function ScheduleSection({
 
     if (onAddComplaintToSuperadmin) {
       onAddComplaintToSuperadmin({
-        candidateId: candidateId || null,
+        candidateId: candidateId || "",
         candidateLabel: candidateId || role,
-        instructorId: selectedInstructorId || null,
+        instructorId: selectedInstructorId || "",
         title:
           complaintTitle.trim() ||
           (isBm ? "Aduan Jadual / Perkhidmatan" : "Schedule / Service Complaint"),
@@ -996,9 +994,7 @@ export function ScheduleSection({
             role={role}
             candidateCategory={candidateCategory}
             enrollmentId={enrollmentId}
-            setEnrollmentId={setEnrollmentId}
             candidateId={candidateId}
-            setCandidateId={setCandidateId}
             enrollments={enrollments}
             externalAddOns={externalAddOns}
           />
