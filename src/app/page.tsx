@@ -1,254 +1,598 @@
 "use client";
-
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
   BookingRow,
-  CandidateCategory,
   CandidateComplaintItem,
   CandidateReviewItem,
   EnrollmentOption,
-  getAllowedTabs,
   Instructor,
   Lang,
-  PLMR_BANK_INFO,
-  PortalTab,
   RoleType,
 } from "@/lib/plmr4u-types";
-import { PaymentAddOnItem } from "@/components/PaymentGatePanel";
-import { LoginPanel } from "@/components/LoginPanel";
-import { ScheduleSection } from "@/components/ScheduleSection";
-import { SuperadminSection } from "@/components/SuperadminSection";
+import {
+  RegisteredCandidateSyncData,
+  ScheduleSection,
+} from "@/components/ScheduleSection";
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+type LoginTab = "CALON" | "RAKAN_NIAGA" | "PENGAJAR" | "STAF";
+type ActivePortalView = "LOGIN" | "BOOKING" | "INSTRUCTOR" | "SUPERADMIN";
+type StaffSubTab = "SCHEDULE" | "INSTRUCTOR_OVERVIEW" | "REVIEWS_COMPLAINTS";
+
+const STORAGE_KEY = "plmr4u_schedule_sync_v8";
+const PORTAL_SESSION_KEY = "plmr4u_portal_session_v1";
+const SUPERADMIN_COMPLAINTS_KEY = "plmr4u_superadmin_complaints_v1";
+const LOGO_PLMR_CANDIDATES = [
+  "/plmr-logo",
+  "/plmr-logo.png",
+  "/plmr-logo.jpg",
+  "/plmr-logo.jpeg",
+  "/plmr-logo.webp",
+];
+
+const PRIMARY_CLASS_OPTIONS = [
+  { value: "D", labelBm: "D (Kereta / Kenderaan)", labelEn: "D (Car / Vehicle)" },
+  { value: "DA", labelBm: "DA (Kereta Automatik)", labelEn: "DA (Auto Car)" },
+  { value: "B2", labelBm: "B2 (Motosikal ≤ 250cc)", labelEn: "B2 (Motorcycle ≤ 250cc)" },
+  { value: "BFULL", labelBm: "B FULL (Motosikal > 500cc)", labelEn: "B FULL (Superbike > 500cc)" },
+  { value: "LORI", labelBm: "LORI (E / GDL)", labelEn: "LORI (E / GDL)" },
+];
+
+const SECONDARY_CLASS_OPTIONS = [
+  { value: "B2", labelBm: "B2 (Motor)", labelEn: "B2 (Motor)" },
+  { value: "BFULL", labelBm: "B FULL (Motor)", labelEn: "B FULL (Motor)" },
+  { value: "D", labelBm: "D (Kereta)", labelEn: "D (Car)" },
+  { value: "DA", labelBm: "DA (Auto)", labelEn: "DA (Auto)" },
+  { value: "LORI", labelBm: "LORI", labelEn: "LORRY" },
+];
+
+function getClassQuotaInfo(clsRaw: string) {
+  const clean = String(clsRaw || "").trim().toUpperCase().replace(/\s+/g, "");
+  if (clean.includes("FULL")) return { total: 15, kpp02: 10, kpp03: 5 };
+  if (clean.includes("B2")) return { total: 16, kpp02: 10, kpp03: 6 };
+  if (clean.includes("LORI")) return { total: 12, kpp02: 3, kpp03: 9 };
+  if (clean.includes("DA")) return { total: 16, kpp02: 6, kpp03: 10 };
+  return { total: 16, kpp02: 6, kpp03: 10 };
 }
 
-interface ImpersonatedCandidateInfo {
-  id: string;
-  ic_number: string;
-  full_name: string;
-  phone: string | null;
-  candidate_type: string | null;
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getDaysRemaining(endIso: string): number | null {
+  if (!endIso) return null;
+  const parts = endIso.split("-").map(Number);
+  if (parts.length !== 3) return null;
+  const endDt = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
+  const todayStr = getTodayIso();
+  const tParts = todayStr.split("-").map(Number);
+  const todayDt = new Date(tParts[0], tParts[1] - 1, tParts[2]).getTime();
+  return Math.floor((endDt - todayDt) / (1000 * 60 * 60 * 24));
+}
+
+function PlmrLogoBadge({
+  size = "sm",
+}: {
+  size?: "sm" | "lg";
+}) {
+  const [candidateIndex, setCandidateIndex] = useState<number>(0);
+  const activeSrc = LOGO_PLMR_CANDIDATES[candidateIndex] ?? null;
+
+  function handleImgError() {
+    setCandidateIndex((prev) => prev + 1);
+  }
+
+  if (size === "lg") {
+    return (
+      <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-indigo-600 bg-indigo-50 shadow-xs">
+        {activeSrc ? (
+          <img
+            src={activeSrc}
+            alt="Logo PLMR"
+            onError={handleImgError}
+            className="h-full w-full object-contain p-1"
+          />
+        ) : (
+          <span className="text-xs font-black tracking-tight text-indigo-700">
+            PLMR
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-extrabold tracking-tight text-slate-800">
+      {activeSrc ? (
+        <img
+          src={activeSrc}
+          alt="Logo PLMR"
+          onError={handleImgError}
+          className="h-5 w-5 shrink-0 object-contain"
+        />
+      ) : (
+        <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-600" />
+      )}
+      <span>PLMR</span>
+    </div>
+  );
+}
+
+interface PersistedPortalSession {
+  role: RoleType;
+  activeView: ActivePortalView;
+  loggedInInstructorId: string | null;
+  enrollmentId: string;
+  candidateId: string;
+  candidateCategory: string;
+  registeredCandidate: RegisteredCandidateSyncData | null;
+  loginTab: LoginTab;
+  loginIc: string;
+  loginPhone: string;
+  loginName: string;
+  staffSubTab?: StaffSubTab;
+}
+
+const DEFAULT_COMPLAINTS: CandidateComplaintItem[] = [
+  {
+    id: "cmp-1",
+    candidateId: "CALON-102",
+    message: "Mohon semak semula jadual sesi petang hari Jumaat.",
+    createdAt: "2026-08-11",
+  },
+];
+
+function loadInitialComplaints(): CandidateComplaintItem[] {
+  if (typeof window === "undefined") return DEFAULT_COMPLAINTS;
+  try {
+    const raw = window.localStorage.getItem(SUPERADMIN_COMPLAINTS_KEY);
+    if (!raw) return DEFAULT_COMPLAINTS;
+    const parsed = JSON.parse(raw) as CandidateComplaintItem[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_COMPLAINTS;
+  } catch {
+    return DEFAULT_COMPLAINTS;
+  }
+}
+
+function loadInitialPortalSession(): PersistedPortalSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(PORTAL_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedPortalSession>;
+    if (!parsed.role || !parsed.activeView) return null;
+    return {
+      role: parsed.role,
+      activeView: parsed.activeView,
+      loggedInInstructorId: parsed.loggedInInstructorId ?? null,
+      enrollmentId: parsed.enrollmentId ?? "",
+      candidateId: parsed.candidateId ?? "",
+      candidateCategory: parsed.candidateCategory ?? "CALON PLMR",
+      registeredCandidate: parsed.registeredCandidate ?? null,
+      loginTab: parsed.loginTab ?? "CALON",
+      loginIc: parsed.loginIc ?? "",
+      loginPhone: parsed.loginPhone ?? "",
+      loginName: parsed.loginName ?? "",
+      staffSubTab: parsed.staffSubTab ?? "SCHEDULE",
+    };
+  } catch {
+    return null;
+  }
 }
 
 export default function HomePage() {
+  const initialSession = loadInitialPortalSession();
   const [lang, setLang] = useState<Lang>("BM");
-  const [role, setRole] = useState<RoleType>("GUEST");
-  const [candidateCategory, setCandidateCategory] = useState<CandidateCategory>("STANDARD");
-  const [activeUserLabel, setActiveUserLabel] = useState<string>("");
-  const [activeTab, setActiveTab] = useState<PortalTab>("CANDIDATE_PORTAL");
-  const [loggedInInstructorId, setLoggedInInstructorId] = useState<string | null>(null);
+  const isBm = lang === "BM";
+  const [role, setRole] = useState<RoleType>(initialSession?.role ?? "CANDIDATE");
+  const [activeView, setActiveView] = useState<ActivePortalView>(
+    initialSession?.activeView ?? "LOGIN"
+  );
+  const [staffSubTab, setStaffSubTab] = useState<StaffSubTab>(
+    initialSession?.staffSubTab ?? "SCHEDULE"
+  );
+  const [loggedInInstructorId, setLoggedInInstructorId] = useState<string | null>(
+    initialSession?.loggedInInstructorId ?? null
+  );
+  const [loginTab, setLoginTab] = useState<LoginTab>(
+    initialSession?.loginTab ?? "CALON"
+  );
+  const [candidateSubTab, setCandidateSubTab] = useState<"DAFTAR" | "SEDIA_ADA">(
+    "DAFTAR"
+  );
+  const [twoActiveClasses, setTwoActiveClasses] = useState<boolean>(true);
 
-  const [logoMissing, setLogoMissing] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [showInstallGuide, setShowInstallGuide] = useState(false);
-  const [currentYear, setCurrentYear] = useState<number>(2026);
+  const [loginName, setLoginName] = useState<string>(
+    initialSession?.loginName ?? "MOHAMMAD AIMAN HAKIM BIN MOHD YUSOF"
+  );
+  const [loginIc, setLoginIc] = useState<string>(
+    initialSession?.loginIc ?? "960107055035"
+  );
+  const [loginPhone, setLoginPhone] = useState<string>(
+    initialSession?.loginPhone ?? "0122627788"
+  );
+  const [emergencyPhone, setEmergencyPhone] = useState<string>("0133840304");
+  const [primaryClass, setPrimaryClass] = useState<string>("D");
+  const [primaryLLStart, setPrimaryLLStart] = useState<string>("2026-11-02");
+  const [primaryLLEnd, setPrimaryLLEnd] = useState<string>("2027-01-02");
+  const [secondaryClass, setSecondaryClass] = useState<string>("B2");
+  const [secondaryLLStart, setSecondaryLLStart] = useState<string>("2026-11-02");
+  const [secondaryLLEnd, setSecondaryLLEnd] = useState<string>("2027-01-02");
 
-  const [enrollmentId, setEnrollmentId] = useState("");
-  const [candidateId, setCandidateId] = useState("");
+  const [instructorIcId, setInstructorIcId] = useState<string>("");
+  const [instructorIcPassword, setInstructorIcPassword] = useState<string>("");
 
-  // State khusus untuk Admin1 / Superadmin buka portal calon ikut No. IC
-  const [searchIcInput, setSearchIcInput] = useState("");
-  const [searchingCandidate, setSearchingCandidate] = useState(false);
-  const [searchCandidateError, setSearchCandidateError] = useState<string | null>(null);
-  const [impersonatedCandidate, setImpersonatedCandidate] =
-    useState<ImpersonatedCandidateInfo | null>(null);
+  const [staffId, setStaffId] = useState<string>("");
+  const [staffPassword, setStaffPassword] = useState<string>("");
 
+  const [loginError, setLoginError] = useState<string>("");
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [enrollments, setEnrollments] = useState<EnrollmentOption[]>([]);
   const [bookings, setBookings] = useState<BookingRow[]>([]);
-  const [candidateReviews, setCandidateReviews] = useState<CandidateReviewItem[]>([]);
-  const [candidateComplaints, setCandidateComplaints] = useState<CandidateComplaintItem[]>([]);
-  const [penaltyAddOns, setPenaltyAddOns] = useState<PaymentAddOnItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [dbWarning, setDbWarning] = useState<string>("");
+  const [enrollmentId, setEnrollmentId] = useState<string>(
+    initialSession?.enrollmentId ?? ""
+  );
+  const [candidateId, setCandidateId] = useState<string>(
+    initialSession?.candidateId ?? ""
+  );
+  const [candidateCategory, setCandidateCategory] = useState<string>(
+    initialSession?.candidateCategory ?? "CALON PLMR"
+  );
+  const [registeredCandidate, setRegisteredCandidate] =
+    useState<RegisteredCandidateSyncData | null>(
+      initialSession?.registeredCandidate ?? null
+    );
+  const [reviews, setReviews] = useState<CandidateReviewItem[]>([
+    {
+      id: "rev-1",
+      instructorId: "inst-1",
+      instructorName: "CIKGU AHMAD",
+      candidateId: "CALON-101",
+      stars: 5,
+      comment: "Penerangan sangat jelas di litar dan jalan raya.",
+      createdAt: "2026-08-10",
+    },
+  ]);
+  const [complaints, setComplaints] = useState<CandidateComplaintItem[]>(() =>
+    loadInitialComplaints()
+  );
 
-  const isBm = lang === "BM";
-  const isStaffAdmin = role === "ADMIN1" || role === "SUPERADMIN";
+  const [admin1ComplaintText, setAdmin1ComplaintText] = useState<string>("");
+  const [admin1ComplaintRef, setAdmin1ComplaintRef] = useState<string>("");
+  const [admin1ComplaintNotice, setAdmin1ComplaintNotice] = useState<string>("");
+
+  const primaryQuota = useMemo(() => getClassQuotaInfo(primaryClass), [primaryClass]);
+  const secondaryQuota = useMemo(
+    () => getClassQuotaInfo(secondaryClass),
+    [secondaryClass]
+  );
+  const primaryDaysLeft = useMemo(
+    () => getDaysRemaining(primaryLLEnd),
+    [primaryLLEnd]
+  );
+  const secondaryDaysLeft = useMemo(
+    () => getDaysRemaining(secondaryLLEnd),
+    [secondaryLLEnd]
+  );
 
   useEffect(() => {
-    setCurrentYear(new Date().getFullYear());
-  }, []);
+    if (typeof window === "undefined") return;
+    try {
+      const payload: PersistedPortalSession = {
+        role,
+        activeView,
+        loggedInInstructorId,
+        enrollmentId,
+        candidateId,
+        candidateCategory,
+        registeredCandidate,
+        loginTab,
+        loginIc,
+        loginPhone,
+        loginName,
+        staffSubTab,
+      };
+      window.localStorage.setItem(PORTAL_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // Abaikan ralat kuota storage
+    }
+  }, [
+    role,
+    activeView,
+    loggedInInstructorId,
+    enrollmentId,
+    candidateId,
+    candidateCategory,
+    registeredCandidate,
+    loginTab,
+    loginIc,
+    loginPhone,
+    loginName,
+    staffSubTab,
+  ]);
 
   useEffect(() => {
-    function handleBeforeInstallPrompt(e: Event) {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        SUPERADMIN_COMPLAINTS_KEY,
+        JSON.stringify(complaints)
+      );
+    } catch {
+      // Abaikan ralat kuota storage
     }
-    window.addEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", handleBeforeInstallPrompt);
-    };
-  }, []);
-
-  async function handleAddToHomeScreenClick() {
-    if (deferredPrompt) {
-      await deferredPrompt.prompt();
-      await deferredPrompt.userChoice;
-      setDeferredPrompt(null);
-      return;
-    }
-    setShowInstallGuide((prev) => !prev);
-  }
+  }, [complaints]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [instRes, enrRes, bookRes] = await Promise.all([
-      supabase
-        .from("instructors")
-        .select("*")
-        .order("display_name", { ascending: true }),
-      supabase
-        .from("candidate_enrollments")
-        .select("id, candidate_id, total_package_price_rm")
-        .limit(100),
-      supabase
-        .from("bookings")
-        .select(
-          "id, enrollment_id, candidate_id, instructor_id, booking_kind, booking_date, start_time, end_time, duration_hours, status"
-        )
-        .order("booking_date", { ascending: false })
-        .limit(300),
-    ]);
-
-    if (!instRes.error && instRes.data) {
-      setInstructors(instRes.data as Instructor[]);
-    }
-    if (!enrRes.error && enrRes.data) {
-      const list = enrRes.data as EnrollmentOption[];
-      setEnrollments(list);
-      if (list.length > 0) {
-        setEnrollmentId((prev) => prev || list[0].id);
-        setCandidateId((prev) => prev || list[0].candidate_id);
+    setDbWarning("");
+    try {
+      const [instRes, enrRes, bkRes] = await Promise.all([
+        supabase
+          .from("instructors")
+          .select("id, display_name, rating_avg, is_active")
+          .eq("is_active", true),
+        supabase
+          .from("enrollments")
+          .select(
+            "id, candidate_id, license_class, remaining_hours, status, kpp02_done, kpp03_done"
+          ),
+        supabase
+          .from("bookings")
+          .select(
+            "id, enrollment_id, candidate_id, instructor_id, booking_kind, booking_date, start_time, end_time, duration_hours, status"
+          )
+          .order("booking_date", { ascending: true })
+          .order("start_time", { ascending: true }),
+      ]);
+      const errors: string[] = [];
+      if (instRes.error) errors.push(`instructors: ${instRes.error.message}`);
+      if (enrRes.error) errors.push(`enrollments: ${enrRes.error.message}`);
+      if (bkRes.error) errors.push(`bookings: ${bkRes.error.message}`);
+      if (errors.length > 0) {
+        setDbWarning(
+          isBm
+            ? `Mod sandaran aktif (${errors.join(" | ")})`
+            : `Fallback mode active (${errors.join(" | ")})`
+        );
       }
+      const instList = (instRes.data as Instructor[] | null) ?? [];
+      const enrList = (enrRes.data as EnrollmentOption[] | null) ?? [];
+      const bkList = (bkRes.data as BookingRow[] | null) ?? [];
+      setInstructors(instList);
+      setEnrollments(enrList);
+      setBookings(bkList);
+      if (enrList.length > 0) {
+        setEnrollmentId((prev) => prev || enrList[0].id);
+        setCandidateId((prev) => prev || enrList[0].candidate_id || "");
+      }
+    } catch (err) {
+      setDbWarning(
+        err instanceof Error ? err.message : "Gagal memuatkan data pangkalan data."
+      );
+    } finally {
+      setLoading(false);
     }
-    if (!bookRes.error && bookRes.data) {
-      setBookings(bookRes.data as BookingRow[]);
-    }
-    setLoading(false);
-  }, []);
+  }, [isBm]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
-  async function handleOpenCandidateByIc(e: React.FormEvent) {
+  function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setSearchCandidateError(null);
+    setLoginError("");
 
-    const rawIc = searchIcInput.trim();
-    const digitsOnly = rawIc.replace(/[^0-9]/g, "");
-
-    if (!rawIc) {
-      setSearchCandidateError(
-        isBm ? "Sila masukkan No. IC calon." : "Please enter candidate IC number."
-      );
-      return;
-    }
-
-    setSearchingCandidate(true);
-
-    // Cari dalam jadual public.users berdasarkan kolum ic_number
-    const { data: userRows, error: userErr } = await supabase
-      .from("users")
-      .select("id, ic_number, full_name, phone, role, candidate_type")
-      .or(`ic_number.eq.${rawIc},ic_number.eq.${digitsOnly}`)
-      .limit(5);
-
-    if (userErr) {
-      setSearchingCandidate(false);
-      setSearchCandidateError(
+    if (loginTab === "STAF") {
+      const cleanStaffId = staffId.trim();
+      const cleanStaffPass = staffPassword.trim();
+      if (!cleanStaffId || !cleanStaffPass) {
+        setLoginError(
+          isBm
+            ? "Sila masukkan ID Staf dan Password untuk meneruskan."
+            : "Please enter Staff ID and Password to continue."
+        );
+        return;
+      }
+      if (cleanStaffId === "ADMIN1" && cleanStaffPass === "ADMIN1") {
+        setRole("ADMIN1" as RoleType);
+        setLoggedInInstructorId(null);
+        setStaffSubTab("SCHEDULE");
+        setActiveView("BOOKING");
+        return;
+      }
+      if (cleanStaffId === "SUPERADMIN" && cleanStaffPass === "ADMINPASS") {
+        setRole("SUPERADMIN");
+        setLoggedInInstructorId(null);
+        setStaffSubTab("SCHEDULE");
+        setActiveView("SUPERADMIN");
+        return;
+      }
+      setLoginError(
         isBm
-          ? `Ralat carian Supabase: ${userErr.message}`
-          : `Supabase lookup error: ${userErr.message}`
+          ? "ID Staf atau Password tidak sah. Semak semula kelayakan akses anda."
+          : "Invalid Staff ID or Password. Please verify your access credentials."
       );
       return;
     }
 
-    const matchedUser =
-      (userRows || []).find((u) => u.role === "CANDIDATE") || (userRows || [])[0];
-
-    if (!matchedUser) {
-      setSearchingCandidate(false);
-      setSearchCandidateError(
-        isBm
-          ? `Tiada rekod calon dijumpai untuk No. IC "${rawIc}". Pastikan calon telah didaftarkan dalam sistem.`
-          : `No candidate record found for IC "${rawIc}".`
-      );
+    if (loginTab === "PENGAJAR") {
+      const cleanInstId = instructorIcId.replace(/\s+/g, "").trim();
+      const cleanInstPass = instructorIcPassword.replace(/\s+/g, "").trim();
+      if (!cleanInstId || !cleanInstPass) {
+        setLoginError(
+          isBm
+            ? "Sila masukkan ID (No. IC) dan Password (No. IC) pengajar."
+            : "Please enter instructor ID (IC No.) and Password (IC No.)."
+        );
+        return;
+      }
+      if (cleanInstId !== cleanInstPass) {
+        setLoginError(
+          isBm
+            ? "Password (No. IC) mesti sama dengan ID (No. IC) pengajar."
+            : "Password (IC No.) must match instructor ID (IC No.)."
+        );
+        return;
+      }
+      setRole("INSTRUCTOR");
+      setLoggedInInstructorId(cleanInstId);
+      setActiveView("INSTRUCTOR");
       return;
     }
 
-    // Dapatkan rekod candidate_enrollments milik calon tersebut
-    const { data: candEnrollments, error: enrErr } = await supabase
-      .from("candidate_enrollments")
-      .select("id, candidate_id, total_package_price_rm")
-      .eq("candidate_id", matchedUser.id);
+    const cleanName = loginName.trim();
+    const cleanIc = loginIc.replace(/\s+/g, "").trim();
+    const cleanPhone = loginPhone.replace(/\s+/g, "").trim();
+    const cleanEmergency = emergencyPhone.replace(/\s+/g, "").trim();
+    const entityLabelBm =
+      loginTab === "RAKAN_NIAGA" ? "rakan niaga" : "calon";
+    const entityLabelEn =
+      loginTab === "RAKAN_NIAGA" ? "partner" : "candidate";
 
-    if (!enrErr && candEnrollments && candEnrollments.length > 0) {
-      const typedList = candEnrollments as EnrollmentOption[];
-      setEnrollments((prev) => {
-        const existingIds = new Set(prev.map((item) => item.id));
-        const merged = [...typedList];
-        for (const item of prev) {
-          if (!existingIds.has(item.id)) merged.push(item);
+    if (candidateSubTab === "DAFTAR") {
+      if (!cleanName || !cleanIc || !cleanPhone || !cleanEmergency) {
+        setLoginError(
+          isBm
+            ? `Sila lengkapkan nama penuh, no. IC, no. telefon, dan no. telefon kecemasan ${entityLabelBm}.`
+            : `Please complete full name, IC no., phone no., and emergency phone no. for ${entityLabelEn}.`
+        );
+        return;
+      }
+      if (!primaryClass || !primaryLLStart || !primaryLLEnd) {
+        setLoginError(
+          isBm
+            ? "Sila pilih kelas pertama serta tarikh awal dan tarikh akhir Lesen L."
+            : "Please select the first class along with L-License start and expiry dates."
+        );
+        return;
+      }
+      if (primaryLLEnd < primaryLLStart) {
+        setLoginError(
+          isBm
+            ? "Tarikh akhir Lesen L (Kelas Pertama) tidak boleh lebih awal daripada tarikh awal."
+            : "First class L-License expiry date cannot be earlier than start date."
+        );
+        return;
+      }
+      if (twoActiveClasses) {
+        if (!secondaryClass || !secondaryLLStart || !secondaryLLEnd) {
+          setLoginError(
+            isBm
+              ? "Sila pilih kelas kedua serta tarikh awal dan tarikh akhir Lesen L."
+              : "Please select the second class along with L-License start and expiry dates."
+          );
+          return;
         }
-        return merged;
-      });
-      setEnrollmentId(typedList[0].id);
+        if (secondaryLLEnd < secondaryLLStart) {
+          setLoginError(
+            isBm
+              ? "Tarikh akhir Lesen L (Kelas Kedua) tidak boleh lebih awal daripada tarikh awal."
+              : "Second class L-License expiry date cannot be earlier than start date."
+          );
+          return;
+        }
+      }
     } else {
-      setEnrollmentId("");
+      if (!cleanIc || !cleanPhone) {
+        setLoginError(
+          isBm
+            ? `Sila masukkan no. kad pengenalan (IC) dan no. telefon ${entityLabelBm} sedia ada.`
+            : `Please enter IC number and phone number for existing ${entityLabelEn}.`
+        );
+        return;
+      }
+      if (!primaryClass || !primaryLLStart || !primaryLLEnd) {
+        setLoginError(
+          isBm
+            ? "Sila pastikan kelas serta tarikh sah Lesen L diisi lengkap sebelum masuk."
+            : "Please ensure class and valid L-License dates are completed before entering."
+        );
+        return;
+      }
+      if (twoActiveClasses && (!secondaryClass || !secondaryLLStart || !secondaryLLEnd)) {
+        setLoginError(
+          isBm
+            ? "Sila lengkapkan maklumat kelas kedua dan tarikh sah Lesen L."
+            : "Please complete second class details and L-License dates."
+        );
+        return;
+      }
     }
 
-    setCandidateId(matchedUser.id);
-    setImpersonatedCandidate({
-      id: matchedUser.id,
-      ic_number: matchedUser.ic_number || rawIc,
-      full_name: matchedUser.full_name || rawIc,
-      phone: matchedUser.phone || null,
-      candidate_type: matchedUser.candidate_type || null,
+    const activeClassList = twoActiveClasses
+      ? Array.from(new Set([primaryClass, secondaryClass].filter(Boolean)))
+      : [primaryClass];
+    const catLabel =
+      loginTab === "RAKAN_NIAGA" ? "RAKAN NIAGA" : "CALON PLMR";
+    const resolvedCandidateId = cleanIc;
+    const datesByClass: Record<string, { start: string; end: string }> = {
+      [primaryClass]: { start: primaryLLStart, end: primaryLLEnd },
+    };
+    if (twoActiveClasses && secondaryClass) {
+      datesByClass[secondaryClass] = {
+        start: secondaryLLStart,
+        end: secondaryLLEnd,
+      };
+    }
+
+    setRole("CANDIDATE");
+    setLoggedInInstructorId(null);
+    setCandidateCategory(catLabel);
+    setCandidateId(resolvedCandidateId);
+    setRegisteredCandidate({
+      id: resolvedCandidateId,
+      candidateId: resolvedCandidateId,
+      fullName: cleanName || resolvedCandidateId,
+      phone: cleanPhone,
+      emergencyPhone: cleanEmergency,
+      licenseClasses: activeClassList,
+      licenseClass: primaryClass,
+      secondaryLicenseClass: twoActiveClasses ? secondaryClass : undefined,
+      lLicenseStart: primaryLLStart,
+      lLicenseEnd: primaryLLEnd,
+      lLicenseStartByClass: Object.fromEntries(
+        Object.entries(datesByClass).map(([k, v]) => [k, v.start])
+      ),
+      lLicenseEndByClass: Object.fromEntries(
+        Object.entries(datesByClass).map(([k, v]) => [k, v.end])
+      ),
+      hasTransport: false,
     });
-
-    if (
-      matchedUser.candidate_type &&
-      matchedUser.candidate_type.toUpperCase().includes("PARTNER")
-    ) {
-      setCandidateCategory("PARTNER");
-    } else {
-      setCandidateCategory("STANDARD");
-    }
-
-    setActiveTab("CANDIDATE_PORTAL");
-    setSearchingCandidate(false);
+    setActiveView("BOOKING");
   }
 
-  function handleClearImpersonatedCandidate() {
-    setImpersonatedCandidate(null);
-    setSearchIcInput("");
-    setSearchCandidateError(null);
-    setCandidateCategory("STANDARD");
-    if (enrollments.length > 0) {
-      setEnrollmentId(enrollments[0].id);
-      setCandidateId(enrollments[0].candidate_id);
-    } else {
-      setEnrollmentId("");
-      setCandidateId("");
+  function handleLogout() {
+    setActiveView("LOGIN");
+    setRole("CANDIDATE");
+    setStaffSubTab("SCHEDULE");
+    setLoggedInInstructorId(null);
+    setLoginError("");
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem(PORTAL_SESSION_KEY);
+      } catch {
+        // Abaikan ralat
+      }
     }
   }
 
-  function handleUpdateInstructorRating(instructorId: string, starsGiven: number) {
+  function handleUpdateInstructorRating(
+    instructorId: string,
+    starsGiven: number
+  ) {
     setInstructors((prev) =>
-      prev.map((inst) => {
-        if (inst.id !== instructorId) return inst;
-        const oldAvg = Number(inst.rating_avg ?? 0) || 0;
-        const oldCount = Number(inst.rating_count ?? 1) || 1;
-        const nextCount = oldAvg > 0 ? oldCount + 1 : 1;
-        const nextAvg = oldAvg > 0 ? (oldAvg * oldCount + starsGiven) / nextCount : starsGiven;
-        return {
-          ...inst,
-          rating_avg: Number(nextAvg.toFixed(2)),
-          rating_count: nextCount,
-        };
+      prev.map((item) => {
+        if (item.id !== instructorId) return item;
+        const currentAvg = Number(item.rating_avg || 5);
+        const nextAvg = Number(((currentAvg + starsGiven) / 2).toFixed(1));
+        return { ...item, rating_avg: nextAvg };
       })
     );
   }
@@ -256,415 +600,889 @@ export default function HomePage() {
   function handleAddReviewToSuperadmin(
     item: Omit<CandidateReviewItem, "id" | "createdAt">
   ) {
-    setCandidateReviews((prev) => [
-      {
-        ...item,
-        id: `REV-PLMR-${String(prev.length + 1).padStart(3, "0")}`,
-        createdAt: "2026-11-28",
-      },
-      ...prev,
-    ]);
+    const newItem: CandidateReviewItem = {
+      ...item,
+      id: `rev-${Date.now()}`,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setReviews((prev) => [newItem, ...prev]);
   }
 
   function handleAddComplaintToSuperadmin(
-    item: Omit<CandidateComplaintItem, "id" | "createdAt">
-  ) {
-    setCandidateComplaints((prev) => [
-      {
-        ...item,
-        id: `CMP-PLMR-${String(prev.length + 1).padStart(3, "0")}`,
-        createdAt: "2026-11-28",
-      },
-      ...prev,
-    ]);
-  }
-
-  function handleAddPenaltyAddOn(item: PaymentAddOnItem) {
-    setPenaltyAddOns((prev) => [...prev, item]);
-  }
-
-  function handleRoleAuthenticated(
-    nextRole: RoleType,
-    instructorId: string | null = null,
-    nextCategory: CandidateCategory = "STANDARD",
-    label: string = "",
-    candidateUserId: string | null = null,
-    candidateEnrollmentId: string | null = null
-  ) {
-    setRole(nextRole);
-    setLoggedInInstructorId(instructorId);
-    setCandidateCategory(nextCategory);
-    setActiveUserLabel(label);
-    setImpersonatedCandidate(null);
-    setSearchIcInput("");
-    setSearchCandidateError(null);
-
-    if (candidateUserId) {
-      setCandidateId(candidateUserId);
-      if (candidateEnrollmentId) {
-        setEnrollmentId(candidateEnrollmentId);
-        setEnrollments((prev) => {
-          const exists = prev.some((e) => e.id === candidateEnrollmentId);
-          if (exists) return prev;
-          const newOpt: EnrollmentOption = {
-            id: candidateEnrollmentId,
-            candidate_id: candidateUserId,
-            total_package_price_rm: 0,
-          };
-          return [newOpt, ...prev];
-        });
-      } else {
-        const matchingEnr = enrollments.find((e) => e.candidate_id === candidateUserId);
-        setEnrollmentId(matchingEnr ? matchingEnr.id : "");
-      }
+    item: Omit<CandidateComplaintItem, "id" | "createdAt"> & {
+      source?: string;
     }
+  ) {
+    const sourceTag =
+      item.source ||
+      (role === "ADMIN1" || role === "ADMIN"
+        ? "ADMIN1"
+        : candidateCategory || "CALON");
+    const rawId = String(item.candidateId || candidateId || "").trim();
+    const formattedId = rawId
+      ? rawId.startsWith(`[${sourceTag}]`)
+        ? rawId
+        : `[${sourceTag}] ${rawId}`
+      : `[${sourceTag}]`;
 
-    const allowed = getAllowedTabs(nextRole);
-    if (allowed.length > 0) {
-      setActiveTab(allowed[0]);
+    const newItem: CandidateComplaintItem = {
+      ...item,
+      candidateId: formattedId,
+      id: `cmp-${Date.now()}`,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setComplaints((prev) => [newItem, ...prev]);
+  }
+
+  function handleAdmin1QuickComplaintSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAdmin1ComplaintNotice("");
+    const trimmedMsg = admin1ComplaintText.trim();
+    if (!trimmedMsg) {
+      setAdmin1ComplaintNotice(
+        isBm
+          ? "Sila masukkan butiran aduan sebelum menghantar."
+          : "Please enter complaint details before submitting."
+      );
+      return;
     }
+    const refText = admin1ComplaintRef.trim() || "ADUAN STAF";
+    handleAddComplaintToSuperadmin({
+      candidateId: refText,
+      message: trimmedMsg,
+      source: "ADMIN1",
+    });
+    setAdmin1ComplaintText("");
+    setAdmin1ComplaintRef("");
+    setAdmin1ComplaintNotice(
+      isBm
+        ? "Aduan berjaya dihantar ke ruangan Aduan Superadmin."
+        : "Complaint submitted to Superadmin Complaints."
+    );
   }
 
-  function handleLogout() {
-    setRole("GUEST");
-    setLoggedInInstructorId(null);
-    setCandidateCategory("STANDARD");
-    setActiveUserLabel("");
-    setActiveTab("CANDIDATE_PORTAL");
-    setImpersonatedCandidate(null);
-    setSearchIcInput("");
-    setSearchCandidateError(null);
+  function handleResetLocalStorage() {
+    if (typeof window === "undefined") return;
+    window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(PORTAL_SESSION_KEY);
+    window.localStorage.removeItem(SUPERADMIN_COMPLAINTS_KEY);
+    window.location.reload();
   }
 
-  const allowedTabs = getAllowedTabs(role);
+  const submitButtonLabel = useMemo(() => {
+    if (loginTab === "RAKAN_NIAGA") {
+      return isBm ? "MASUK PORTAL RAKAN NIAGA" : "ENTER PARTNER PORTAL";
+    }
+    if (loginTab === "PENGAJAR") {
+      return isBm ? "MASUK PORTAL PENGAJAR" : "ENTER INSTRUCTOR PORTAL";
+    }
+    if (loginTab === "STAF") {
+      return isBm ? "MASUK PORTAL STAF" : "ENTER STAFF PORTAL";
+    }
+    return isBm ? "MASUK PORTAL CALON PLMR" : "ENTER PLMR CANDIDATE PORTAL";
+  }, [loginTab, isBm]);
+
+  const isCandidateOrPartner = loginTab === "CALON" || loginTab === "RAKAN_NIAGA";
+  const isStaffPortal =
+    activeView !== "LOGIN" &&
+    (role === "ADMIN1" || role === "ADMIN" || role === "SUPERADMIN");
 
   return (
-    <main className="flex min-h-screen flex-col bg-slate-100 text-slate-900">
-      <header className="border-b border-slate-200 bg-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+    <div className="min-h-screen bg-[#eef2f8] text-slate-900">
+      <header className="border-b border-slate-200/90 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            {!logoMissing ? (
-              <img
-                src="/plmr-logo.png"
-                alt="Logo Pusat Latihan Memandu Rembau"
-                className="h-11 w-11 rounded-xl border border-slate-200 bg-white object-contain p-0.5"
-                onError={() => setLogoMissing(true)}
-              />
-            ) : (
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-600 text-xs font-extrabold tracking-wider text-white shadow-sm">
-                PLMR
-              </div>
-            )}
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-slate-950">
-                PLMR4U
-              </h1>
-              <p className="text-[11px] text-slate-500">
-                {isBm
-                  ? "Portal Tempahan Kelas Memandu • Pusat Latihan Memandu Rembau"
-                  : "Driving Class Booking Portal • Pusat Latihan Memandu Rembau"}
-              </p>
-            </div>
+            <PlmrLogoBadge size="sm" />
+            <span className="text-slate-300">|</span>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-slate-800">
+              {isBm
+                ? "PLMR4U • PORTAL PENGURUSAN LATIHAN & JADUAL"
+                : "PLMR4U • TRAINING & SCHEDULE MANAGEMENT PORTAL"}
+            </span>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAddToHomeScreenClick}
-              className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900 hover:bg-indigo-100"
-            >
-              Add to Home Screen
-            </button>
-
-            {role !== "GUEST" && activeUserLabel && (
-              <span className="hidden rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-800 sm:inline-block">
-                {activeUserLabel}
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setLang(isBm ? "EN" : "BM")}
-              className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-extrabold text-slate-800 hover:bg-slate-100"
-            >
-              {isBm ? "BM / EN" : "EN / BM"}
-            </button>
-
-            {role !== "GUEST" && (
+          <div className="flex items-center gap-2">
+            {activeView !== "LOGIN" && (
               <button
                 type="button"
                 onClick={handleLogout}
-                className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-extrabold text-slate-700 hover:bg-slate-50"
               >
-                {isBm ? "Keluar" : "Logout"}
+                {isBm ? "LOG KELUAR" : "LOGOUT"}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setLang("BM")}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide transition ${
+                isBm
+                  ? "bg-[#0d1326] text-white"
+                  : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              BAHASA MELAYU
+            </button>
+            <button
+              type="button"
+              onClick={() => setLang("EN")}
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-extrabold uppercase tracking-wide transition ${
+                !isBm
+                  ? "bg-[#0d1326] text-white"
+                  : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+              }`}
+            >
+              ENGLISH
+            </button>
           </div>
         </div>
+      </header>
 
-        {showInstallGuide && (
-          <div className="border-t border-indigo-100 bg-indigo-50/80 px-4 py-3 text-xs text-indigo-950">
-            <div className="mx-auto max-w-7xl space-y-1">
-              <p className="font-extrabold">
-                {isBm
-                  ? "Cara Simpan PLMR4U ke Home Screen:"
-                  : "How to Add PLMR4U to Home Screen:"}
-              </p>
-              <p>
-                • <strong>Android / Chrome:</strong>{" "}
-                {isBm
-                  ? "Ketuk menu titik tiga (⋮) di atas kanan → pilih 'Add to Home screen' atau 'Install app'."
-                  : "Tap the three-dot menu (⋮) → select 'Add to Home screen' or 'Install app'."}
-              </p>
-              <p>
-                • <strong>iPhone / iPad (Safari):</strong>{" "}
-                {isBm
-                  ? "Ketuk butang Share (kotak anak panah ke atas) → skrol ke bawah dan pilih 'Add to Home Screen'."
-                  : "Tap Share button → scroll down and select 'Add to Home Screen'."}
-              </p>
-              <p>
-                • <strong>Komputer (Chrome / Edge):</strong>{" "}
-                {isBm
-                  ? "Klik ikon pasang (+) di bar alamat atas atau menu browser → 'Create shortcut' / 'Install PLMR4U'."
-                  : "Click the install (+) icon in the address bar or browser menu."}
-              </p>
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-7 sm:px-6">
+        {dbWarning && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-950">
+            {dbWarning}
+          </div>
+        )}
+
+        {activeView === "LOGIN" && (
+          <div className="mx-auto max-w-4xl rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm sm:p-8">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-black uppercase tracking-tight text-slate-950 sm:text-2xl">
+                  {isBm ? "LOG MASUK PORTAL PLMR4U" : "PLMR4U PORTAL LOGIN"}
+                </h1>
+                <p className="mt-1 text-xs text-slate-600 sm:text-sm">
+                  {loginTab === "PENGAJAR"
+                    ? isBm
+                      ? "Masukkan ID (No. IC) dan Password (No. IC) pengajar untuk menyemak jadual."
+                      : "Enter instructor ID (IC No.) and Password (IC No.) to view schedules."
+                    : loginTab === "STAF"
+                    ? isBm
+                      ? "Masukkan ID dan Password staf untuk akses portal yang ditetapkan."
+                      : "Enter staff ID and Password to access the assigned portal."
+                    : isBm
+                    ? "Pilih kategori akses anda dan lengkapkan maklumat untuk meneruskan ke portal."
+                    : "Select your access category and complete details to continue to the portal."}
+                </p>
+              </div>
+              <PlmrLogoBadge size="lg" />
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {(
+                [
+                  { id: "CALON", bm: "CALON PLMR", en: "PLMR CANDIDATE" },
+                  { id: "RAKAN_NIAGA", bm: "RAKAN NIAGA", en: "BUSINESS PARTNER" },
+                  { id: "PENGAJAR", bm: "PENGAJAR", en: "INSTRUCTOR" },
+                  { id: "STAF", bm: "STAF", en: "STAFF" },
+                ] as const
+              ).map((tab) => {
+                const active = loginTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setLoginTab(tab.id);
+                      setLoginError("");
+                    }}
+                    className={`rounded-xl px-3 py-2.5 text-xs font-extrabold uppercase tracking-wide transition ${
+                      active
+                        ? "bg-[#0d1326] text-white shadow-xs"
+                        : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {isBm ? tab.bm : tab.en}
+                  </button>
+                );
+              })}
+            </div>
+
+            {isCandidateOrPartner && (
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCandidateSubTab("DAFTAR");
+                    setLoginError("");
+                  }}
+                  className={`rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                    candidateSubTab === "DAFTAR"
+                      ? "bg-[#1b1464] text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {isBm ? "PENDAFTARAN CALON" : "CANDIDATE REGISTRATION"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCandidateSubTab("SEDIA_ADA");
+                    setLoginError("");
+                  }}
+                  className={`rounded-xl px-4 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                    candidateSubTab === "SEDIA_ADA"
+                      ? "bg-[#1b1464] text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {isBm ? "CALON SEDIA ADA" : "EXISTING CANDIDATE"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTwoActiveClasses((prev) => !prev)}
+                  className={`rounded-xl border px-4 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                    twoActiveClasses
+                      ? "border-violet-600 bg-violet-50 text-violet-800"
+                      : "border-slate-300 bg-white text-slate-600"
+                  }`}
+                >
+                  {isBm
+                    ? twoActiveClasses
+                      ? "2 KELAS AKTIF (MOTOR + KERETA)"
+                      : "1 KELAS AKTIF (KLIK UNTUK 2 KELAS)"
+                    : twoActiveClasses
+                    ? "2 ACTIVE CLASSES (MOTOR + CAR)"
+                    : "1 ACTIVE CLASS (CLICK FOR 2 CLASSES)"}
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
+              {loginTab === "PENGAJAR" && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                      {isBm ? "ID (NO. IC)" : "ID (IC NO.)"}
+                    </label>
+                    <input
+                      type="text"
+                      value={instructorIcId}
+                      onChange={(e) => setInstructorIcId(e.target.value)}
+                      placeholder={isBm ? "Masukkan No. IC" : "Enter IC No."}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                      {isBm ? "PASSWORD (NO. IC)" : "PASSWORD (IC NO.)"}
+                    </label>
+                    <input
+                      type="password"
+                      value={instructorIcPassword}
+                      onChange={(e) => setInstructorIcPassword(e.target.value)}
+                      placeholder={isBm ? "Masukkan No. IC" : "Enter IC No."}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {loginTab === "STAF" && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                      {isBm ? "ID STAF" : "STAFF ID"}
+                    </label>
+                    <input
+                      type="text"
+                      value={staffId}
+                      onChange={(e) => setStaffId(e.target.value)}
+                      placeholder={isBm ? "Masukkan ID Staf" : "Enter Staff ID"}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                      {isBm ? "PASSWORD" : "PASSWORD"}
+                    </label>
+                    <input
+                      type="password"
+                      value={staffPassword}
+                      onChange={(e) => setStaffPassword(e.target.value)}
+                      placeholder={isBm ? "Masukkan Password" : "Enter Password"}
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {isCandidateOrPartner && (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                      {loginTab === "RAKAN_NIAGA"
+                        ? isBm
+                          ? "NAMA PENUH RAKAN NIAGA / CALON"
+                          : "PARTNER / CANDIDATE FULL NAME"
+                        : isBm
+                        ? "NAMA PENUH CALON"
+                        : "CANDIDATE FULL NAME"}
+                    </label>
+                    <input
+                      type="text"
+                      value={loginName}
+                      onChange={(e) => setLoginName(e.target.value)}
+                      placeholder={
+                        isBm
+                          ? "cth: MOHAMMAD AIMAN HAKIM BIN MOHD YUSOF"
+                          : "e.g. MOHAMMAD AIMAN HAKIM BIN MOHD YUSOF"
+                      }
+                      className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-bold uppercase text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid gap-3.5 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                        {isBm ? "NO. KAD PENGENALAN (IC)" : "IC NUMBER"}
+                      </label>
+                      <input
+                        type="text"
+                        value={loginIc}
+                        onChange={(e) => setLoginIc(e.target.value)}
+                        placeholder="960107055035"
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                        {isBm ? "NO. TELEFON" : "PHONE NUMBER"}
+                      </label>
+                      <input
+                        type="text"
+                        value={loginPhone}
+                        onChange={(e) => setLoginPhone(e.target.value)}
+                        placeholder="0122627788"
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                        {isBm ? "NO. TELEFON KECEMASAN" : "EMERGENCY PHONE NO."}
+                      </label>
+                      <input
+                        type="text"
+                        value={emergencyPhone}
+                        onChange={(e) => setEmergencyPhone(e.target.value)}
+                        placeholder="0133840304"
+                        className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:p-5">
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-black uppercase tracking-wide text-slate-800">
+                        {isBm
+                          ? "KELAS PERTAMA & TEMPOH LESEN L"
+                          : "FIRST CLASS & L-LICENSE PERIOD"}
+                      </div>
+                      <div className="grid gap-3.5 sm:grid-cols-3">
+                        <div>
+                          <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                            {isBm ? "KELAS DIAMBIL" : "CLASS ENROLLED"}
+                          </label>
+                          <select
+                            value={primaryClass}
+                            onChange={(e) => setPrimaryClass(e.target.value)}
+                            className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          >
+                            {PRIMARY_CLASS_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {isBm ? opt.labelBm : opt.labelEn}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                            {isBm
+                              ? "TARIKH LESEN L : TARIKH AWAL"
+                              : "L-LICENSE : START DATE"}
+                          </label>
+                          <input
+                            type="date"
+                            value={primaryLLStart}
+                            onChange={(e) => setPrimaryLLStart(e.target.value)}
+                            className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                            {isBm
+                              ? "TARIKH LESEN L : TARIKH AKHIR"
+                              : "L-LICENSE : EXPIRY DATE"}
+                          </label>
+                          <input
+                            type="date"
+                            value={primaryLLEnd}
+                            onChange={(e) => setPrimaryLLEnd(e.target.value)}
+                            className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="text-xs text-slate-700">
+                        {isBm
+                          ? `Jam keseluruhan belajar (${primaryClass}): ${primaryQuota.total} jam (KPP02: ${primaryQuota.kpp02} jam, KPP03: ${primaryQuota.kpp03} jam).`
+                          : `Total learning hours (${primaryClass}): ${primaryQuota.total} hrs (KPP02: ${primaryQuota.kpp02} hrs, KPP03: ${primaryQuota.kpp03} hrs).`}
+                      </div>
+                      <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 px-4 py-2.5 text-xs font-semibold text-emerald-950">
+                        {primaryLLEnd && primaryDaysLeft !== null
+                          ? primaryDaysLeft < 0
+                            ? isBm
+                              ? `Lesen L (${primaryClass}) telah tamat tempoh pada ${primaryLLEnd} (${Math.abs(
+                                  primaryDaysLeft
+                                )} hari lalu).`
+                              : `L-License (${primaryClass}) expired on ${primaryLLEnd} (${Math.abs(
+                                  primaryDaysLeft
+                                )} days ago).`
+                            : isBm
+                            ? `Tarikh lesen L (${primaryClass}) sah: ${
+                                primaryLLStart || "-"
+                              } hingga ${primaryLLEnd} (${primaryDaysLeft} hari lagi).`
+                            : `L-License (${primaryClass}) valid: ${
+                                primaryLLStart || "-"
+                              } to ${primaryLLEnd} (${primaryDaysLeft} days left).`
+                          : isBm
+                          ? `Sila pilih tarikh sah Lesen L bagi kelas ${primaryClass}.`
+                          : `Please select valid L-License dates for class ${primaryClass}.`}
+                      </div>
+                    </div>
+
+                    {twoActiveClasses && (
+                      <div className="space-y-3 border-t border-slate-200 pt-4">
+                        <div className="text-[11px] font-black uppercase tracking-wide text-slate-800">
+                          {isBm
+                            ? "KELAS KEDUA & TEMPOH LESEN L"
+                            : "SECOND CLASS & L-LICENSE PERIOD"}
+                        </div>
+                        <div className="grid gap-3.5 sm:grid-cols-3">
+                          <div>
+                            <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                              {isBm ? "KELAS KEDUA" : "SECOND CLASS"}
+                            </label>
+                            <select
+                              value={secondaryClass}
+                              onChange={(e) => setSecondaryClass(e.target.value)}
+                              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            >
+                              {SECONDARY_CLASS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {isBm ? opt.labelBm : opt.labelEn}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                              {isBm
+                                ? "TARIKH LESEN L : TARIKH AWAL"
+                                : "L-LICENSE : START DATE"}
+                            </label>
+                            <input
+                              type="date"
+                              value={secondaryLLStart}
+                              onChange={(e) => setSecondaryLLStart(e.target.value)}
+                              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                              {isBm
+                                ? "TARIKH LESEN L : TARIKH AKHIR"
+                                : "L-LICENSE : EXPIRY DATE"}
+                            </label>
+                            <input
+                              type="date"
+                              value={secondaryLLEnd}
+                              onChange={(e) => setSecondaryLLEnd(e.target.value)}
+                              className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div className="text-xs text-slate-700">
+                          {isBm
+                            ? `Jam keseluruhan belajar (${secondaryClass}): ${secondaryQuota.total} jam (KPP02: ${secondaryQuota.kpp02} jam, KPP03: ${secondaryQuota.kpp03} jam).`
+                            : `Total learning hours (${secondaryClass}): ${secondaryQuota.total} hrs (KPP02: ${secondaryQuota.kpp02} hrs, KPP03: ${secondaryQuota.kpp03} hrs).`}
+                        </div>
+                        <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 px-4 py-2.5 text-xs font-semibold text-emerald-950">
+                          {secondaryLLEnd && secondaryDaysLeft !== null
+                            ? secondaryDaysLeft < 0
+                              ? isBm
+                                ? `Lesen L (${secondaryClass}) telah tamat tempoh pada ${secondaryLLEnd} (${Math.abs(
+                                    secondaryDaysLeft
+                                  )} hari lalu).`
+                                : `L-License (${secondaryClass}) expired on ${secondaryLLEnd} (${Math.abs(
+                                    secondaryDaysLeft
+                                  )} days ago).`
+                              : isBm
+                              ? `Tarikh lesen L (${secondaryClass}) sah: ${
+                                  secondaryLLStart || "-"
+                                } hingga ${secondaryLLEnd} (${secondaryDaysLeft} hari lagi).`
+                              : `L-License (${secondaryClass}) valid: ${
+                                  secondaryLLStart || "-"
+                                } to ${secondaryLLEnd} (${secondaryDaysLeft} days left).`
+                            : isBm
+                            ? `Sila pilih tarikh sah Lesen L bagi kelas ${secondaryClass}.`
+                            : `Please select valid L-License dates for class ${secondaryClass}.`}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {loginError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-800">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full rounded-xl bg-[#0d1326] px-5 py-3.5 text-xs font-black uppercase tracking-wider text-white shadow-xs transition hover:bg-slate-800"
+              >
+                {submitButtonLabel}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {isStaffPortal && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="flex items-center gap-2.5">
+              <span
+                className={`rounded-lg px-3 py-1.5 text-xs font-black uppercase tracking-wider text-white ${
+                  role === "SUPERADMIN" ? "bg-indigo-700" : "bg-[#0d1326]"
+                }`}
+              >
+                {role === "SUPERADMIN"
+                  ? isBm
+                    ? "PORTAL SUPERADMIN"
+                    : "SUPERADMIN PORTAL"
+                  : isBm
+                  ? "PORTAL ADMIN (ADMIN1)"
+                  : "ADMIN PORTAL (ADMIN1)"}
+              </span>
+              <span className="text-xs font-semibold text-slate-600">
+                {role === "SUPERADMIN"
+                  ? isBm
+                    ? "Akses penuh pengurusan jadual, pengajar, ulasan, aduan & tetapan sistem"
+                    : "Full access to schedules, instructors, reviews, complaints & system settings"
+                  : isBm
+                  ? "Pengurusan jadual latihan, tempahan calon/rakan niaga & penghantaran aduan ke Superadmin"
+                  : "Manage training schedules, candidate/partner bookings & submit complaints to Superadmin"}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setStaffSubTab("SCHEDULE")}
+                className={`rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                  staffSubTab === "SCHEDULE"
+                    ? "bg-[#0d1326] text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {isBm ? "Jadual & Tempahan" : "Schedules & Bookings"}
+              </button>
+
+              {role === "SUPERADMIN" && (
+                <button
+                  type="button"
+                  onClick={() => setStaffSubTab("INSTRUCTOR_OVERVIEW")}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                    staffSubTab === "INSTRUCTOR_OVERVIEW"
+                      ? "bg-[#0d1326] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {isBm ? "Paparan Jadual Pengajar" : "Instructor Schedule View"}
+                </button>
+              )}
+
+              {role === "SUPERADMIN" && (
+                <button
+                  type="button"
+                  onClick={() => setStaffSubTab("REVIEWS_COMPLAINTS")}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-extrabold uppercase tracking-wide transition ${
+                    staffSubTab === "REVIEWS_COMPLAINTS"
+                      ? "bg-[#0d1326] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {isBm
+                    ? `Ulasan, Aduan & Tetapan (${reviews.length + complaints.length})`
+                    : `Reviews, Complaints & Settings (${reviews.length + complaints.length})`}
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {role !== "GUEST" && allowedTabs.length > 0 && (
-          <nav className="mx-auto flex max-w-7xl flex-wrap gap-2 border-t border-slate-100 px-4 py-2.5">
-            {allowedTabs.map((tab) => {
-              const labelMap: Record<PortalTab, string> = {
-                CANDIDATE_PORTAL:
-                  candidateCategory === "PARTNER"
-                    ? isBm
-                      ? "Portal Calon Rakan Niaga"
-                      : "Partner Candidate Portal"
-                    : isBm
-                    ? "Portal Calon"
-                    : "Candidate Portal",
-                ADMIN1_PORTAL: "Admin1",
-                INSTRUCTOR_PORTAL: isBm ? "Portal Pengajar" : "Instructor Portal",
-                SUPERADMIN_PORTAL: "Superadmin",
-              };
-              const isActive = activeTab === tab;
-              return (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setActiveTab(tab)}
-                  className={`rounded-xl px-4 py-2 text-xs font-extrabold ${
-                    isActive
-                      ? "bg-indigo-600 text-white"
-                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  {labelMap[tab]}
-                </button>
-              );
-            })}
-          </nav>
-        )}
-      </header>
+        {isStaffPortal && role !== "SUPERADMIN" && staffSubTab === "SCHEDULE" && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-xs font-black uppercase tracking-wide text-slate-900">
+                  {isBm
+                    ? "HANTAR ADUAN KE RUANGAN SUPERADMIN (ADMIN1)"
+                    : "SUBMIT COMPLAINT TO SUPERADMIN (ADMIN1)"}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {isBm
+                    ? "Sebarang aduan yang dihantar oleh ADMIN1 atau calon akan dipaparkan terus dalam ruangan Aduan Superadmin."
+                    : "Any complaint submitted by ADMIN1 or candidates will appear directly in Superadmin Complaints."}
+                </p>
+              </div>
+              <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-extrabold text-indigo-800">
+                {isBm
+                  ? `Jumlah Aduan Dihantar: ${complaints.length}`
+                  : `Total Complaints: ${complaints.length}`}
+              </span>
+            </div>
 
-      <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
-        {role === "GUEST" ? (
-          <LoginPanel
-            lang={lang}
-            instructors={instructors}
-            onAuthenticated={handleRoleAuthenticated}
-          />
-        ) : (
-          <>
-            {/* Bar Khas Admin1 & Superadmin: Buka Portal Mana-Mana Calon Ikut No. IC */}
-            {isStaffAdmin &&
-              (activeTab === "CANDIDATE_PORTAL" || activeTab === "ADMIN1_PORTAL") && (
-                <div className="mb-5 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-slate-50 p-4 shadow-sm">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                      <span className="inline-block rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white">
-                        {role === "SUPERADMIN" ? "SUPERADMIN ACCESS" : "ADMIN1 ACCESS"}
-                      </span>
-                      <h2 className="mt-1 text-sm font-extrabold text-slate-900">
-                        {isBm
-                          ? "Buka Portal Calon Mengikut No. IC"
-                          : "Open Candidate Portal by IC Number"}
-                      </h2>
-                      <p className="text-xs text-slate-600">
-                        {isBm
-                          ? "Masukkan No. Kad Pengenalan calon untuk melihat portal mereka dan membuat tempahan bagi pihak calon."
-                          : "Enter candidate IC number to view their portal and make bookings on their behalf."}
-                      </p>
-                    </div>
-
-                    <form
-                      onSubmit={handleOpenCandidateByIc}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={searchIcInput}
-                        onChange={(e) => setSearchIcInput(e.target.value)}
-                        placeholder={
-                          isBm
-                            ? "Contoh: 990101055123"
-                            : "e.g. 990101055123"
-                        }
-                        className="w-56 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-900 shadow-inner focus:border-indigo-500 focus:outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={searchingCandidate}
-                        className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-60"
-                      >
-                        {searchingCandidate
-                          ? isBm
-                            ? "Mencari..."
-                            : "Searching..."
-                          : isBm
-                          ? "Buka Portal Calon"
-                          : "Open Candidate Portal"}
-                      </button>
-                      {impersonatedCandidate && (
-                        <button
-                          type="button"
-                          onClick={handleClearImpersonatedCandidate}
-                          className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
-                        >
-                          {isBm ? "Reset" : "Reset"}
-                        </button>
-                      )}
-                    </form>
-                  </div>
-
-                  {searchCandidateError && (
-                    <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
-                      {searchCandidateError}
-                    </div>
-                  )}
-
-                  {impersonatedCandidate && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
-                      <div>
-                        <span className="font-bold">
-                          {isBm
-                            ? "Sedang Mengakses Portal Calon: "
-                            : "Currently Viewing Candidate Portal: "}
-                        </span>
-                        <span className="font-extrabold uppercase">
-                          {impersonatedCandidate.full_name}
-                        </span>{" "}
-                        <span className="font-mono font-semibold text-emerald-800">
-                          (IC: {impersonatedCandidate.ic_number}
-                          {impersonatedCandidate.phone
-                            ? ` • Tel: ${impersonatedCandidate.phone}`
-                            : ""}
-                          )
-                        </span>
-                      </div>
-                      <span className="rounded-lg bg-emerald-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
-                        {enrollmentId
-                          ? `Enrollment: ${enrollmentId.slice(0, 8)}...`
-                          : isBm
-                          ? "Tiada Pakej Aktif"
-                          : "No Active Enrollment"}
-                      </span>
-                    </div>
-                  )}
+            <form
+              onSubmit={handleAdmin1QuickComplaintSubmit}
+              className="mt-4 grid gap-3 sm:grid-cols-3"
+            >
+              <div>
+                <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                  {isBm ? "NO. IC / ID CALON / RUJUKAN" : "IC NO. / CANDIDATE ID / REF"}
+                </label>
+                <input
+                  type="text"
+                  value={admin1ComplaintRef}
+                  onChange={(e) => setAdmin1ComplaintRef(e.target.value)}
+                  placeholder={isBm ? "cth: 960107055035 / CALON-105" : "e.g. 960107055035 / CALON-105"}
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-extrabold uppercase tracking-wide text-slate-700">
+                  {isBm ? "BUTIRAN ADUAN" : "COMPLAINT DETAILS"}
+                </label>
+                <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    value={admin1ComplaintText}
+                    onChange={(e) => setAdmin1ComplaintText(e.target.value)}
+                    placeholder={
+                      isBm
+                        ? "Tulis aduan calon atau isu operasi untuk perhatian Superadmin..."
+                        : "Enter candidate complaint or operational issue for Superadmin..."
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="shrink-0 rounded-xl bg-[#0d1326] px-4 py-2.5 text-xs font-black uppercase tracking-wider text-white hover:bg-slate-800"
+                  >
+                    {isBm ? "HANTAR ADUAN" : "SUBMIT COMPLAINT"}
+                  </button>
                 </div>
-              )}
+              </div>
+            </form>
 
-            {activeTab === "CANDIDATE_PORTAL" && (
-              <ScheduleSection
-                lang={lang}
-                role={role}
-                candidateCategory={candidateCategory}
-                mode="BOOKING"
-                instructors={instructors}
-                enrollments={enrollments}
-                bookings={bookings}
-                loading={loading}
-                loggedInInstructorId={loggedInInstructorId}
-                enrollmentId={enrollmentId}
-                setEnrollmentId={setEnrollmentId}
-                candidateId={candidateId}
-                setCandidateId={setCandidateId}
-                onBookingCreated={loadData}
-                onUpdateInstructorRating={handleUpdateInstructorRating}
-                onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
-                onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
-                externalAddOns={penaltyAddOns}
-                onAddPenaltyAddOn={handleAddPenaltyAddOn}
-              />
+            {admin1ComplaintNotice && (
+              <div className="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900">
+                {admin1ComplaintNotice}
+              </div>
             )}
-
-            {activeTab === "ADMIN1_PORTAL" && (
-              <ScheduleSection
-                lang={lang}
-                role="ADMIN1"
-                candidateCategory="STANDARD"
-                mode="BOOKING"
-                instructors={instructors}
-                enrollments={enrollments}
-                bookings={bookings}
-                loading={loading}
-                loggedInInstructorId={null}
-                enrollmentId={enrollmentId}
-                setEnrollmentId={setEnrollmentId}
-                candidateId={candidateId}
-                setCandidateId={setCandidateId}
-                onBookingCreated={loadData}
-                onUpdateInstructorRating={handleUpdateInstructorRating}
-                externalAddOns={penaltyAddOns}
-                onAddPenaltyAddOn={handleAddPenaltyAddOn}
-              />
-            )}
-
-            {activeTab === "INSTRUCTOR_PORTAL" && (
-              <ScheduleSection
-                lang={lang}
-                role={role}
-                candidateCategory="STANDARD"
-                mode="INSTRUCTOR_VIEW"
-                instructors={instructors}
-                enrollments={enrollments}
-                bookings={bookings}
-                loading={loading}
-                loggedInInstructorId={loggedInInstructorId}
-                enrollmentId={enrollmentId}
-                setEnrollmentId={setEnrollmentId}
-                candidateId={candidateId}
-                setCandidateId={setCandidateId}
-                onBookingCreated={loadData}
-              />
-            )}
-
-            {activeTab === "SUPERADMIN_PORTAL" && (
-              <SuperadminSection
-                lang={lang}
-                instructors={instructors}
-                candidateReviews={candidateReviews}
-                candidateComplaints={candidateComplaints}
-                onRefresh={loadData}
-              />
-            )}
-          </>
+          </div>
         )}
-      </div>
 
-      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4">
-          <p className="font-semibold text-slate-700">
-            © {currentYear} {PLMR_BANK_INFO.accountHolder} • PLMR4U
-          </p>
-          <p>
-            {isBm
-              ? "Dasar Privasi & Terma Tempahan Terpakai • Akaun Rasmi: CIMB BANK 860 315 3562"
-              : "Privacy Policy & Booking Terms Apply • Official Account: CIMB BANK 860 315 3562"}
-          </p>
-        </div>
-      </footer>
-    </main>
+        {isStaffPortal && staffSubTab === "SCHEDULE" && (
+          <ScheduleSection
+            lang={lang}
+            role={role}
+            candidateCategory={candidateCategory}
+            mode="BOOKING"
+            instructors={instructors}
+            enrollments={enrollments}
+            bookings={bookings}
+            loading={loading}
+            loggedInInstructorId={null}
+            enrollmentId={enrollmentId}
+            setEnrollmentId={setEnrollmentId}
+            candidateId={candidateId}
+            setCandidateId={setCandidateId}
+            registeredCandidate={registeredCandidate}
+            onBookingCreated={() => void loadData()}
+            onUpdateInstructorRating={handleUpdateInstructorRating}
+            onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
+            onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
+          />
+        )}
+
+        {isStaffPortal &&
+          role === "SUPERADMIN" &&
+          staffSubTab === "INSTRUCTOR_OVERVIEW" && (
+            <ScheduleSection
+              lang={lang}
+              role="INSTRUCTOR"
+              candidateCategory={candidateCategory}
+              mode="INSTRUCTOR_VIEW"
+              instructors={instructors}
+              enrollments={enrollments}
+              bookings={bookings}
+              loading={loading}
+              loggedInInstructorId={null}
+              enrollmentId={enrollmentId}
+              setEnrollmentId={setEnrollmentId}
+              candidateId={candidateId}
+              setCandidateId={setCandidateId}
+              registeredCandidate={registeredCandidate}
+              onBookingCreated={() => void loadData()}
+              onUpdateInstructorRating={handleUpdateInstructorRating}
+              onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
+              onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
+            />
+          )}
+
+        {isStaffPortal &&
+          role === "SUPERADMIN" &&
+          staffSubTab === "REVIEWS_COMPLAINTS" && (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div>
+                  <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-950">
+                    {isBm
+                      ? "RINGKASAN ULASAN, ADUAN & TETAPAN SISTEM (SUPERADMIN)"
+                      : "REVIEWS, COMPLAINTS & SYSTEM SETTINGS (SUPERADMIN)"}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {isBm
+                      ? "Semakan ulasan pengajar, aduan calon & ADMIN1, dan tetapan data lokal sistem."
+                      : "Review instructor ratings, complaints from candidates & ADMIN1, and local system storage."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetLocalStorage}
+                  className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-800 hover:bg-rose-100"
+                >
+                  {isBm ? "Reset data lokal" : "Reset local data"}
+                </button>
+              </div>
+
+              <div className="grid gap-5 lg:grid-cols-2">
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h3 className="text-xs font-extrabold uppercase text-slate-900">
+                    {isBm
+                      ? `ULASAN PENGAJAR (${reviews.length})`
+                      : `INSTRUCTOR REVIEWS (${reviews.length})`}
+                  </h3>
+                  {reviews.map((rev) => (
+                    <div
+                      key={rev.id}
+                      className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between font-extrabold text-slate-900">
+                        <span>{rev.instructorName}</span>
+                        <span className="text-amber-700">★ {rev.stars}/5</span>
+                      </div>
+                      <p className="mt-1 text-slate-700">{rev.comment || "-"}</p>
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        {rev.candidateId} • {rev.createdAt}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <h3 className="text-xs font-extrabold uppercase text-slate-900">
+                    {isBm
+                      ? `ADUAN CALON & ADMIN1 (${complaints.length})`
+                      : `CANDIDATE & ADMIN1 COMPLAINTS (${complaints.length})`}
+                  </h3>
+                  {complaints.map((cmp) => {
+                    const rec = cmp as unknown as Record<string, unknown>;
+                    const msg = String(
+                      rec.message ||
+                        rec.complaint ||
+                        rec.description ||
+                        rec.notes ||
+                        "-"
+                    );
+                    const senderLabel = String(cmp.candidateId || "-");
+                    const isFromAdmin1 = senderLabel.toUpperCase().includes("ADMIN1");
+                    return (
+                      <div
+                        key={cmp.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-black uppercase ${
+                              isFromAdmin1
+                                ? "bg-indigo-100 text-indigo-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isFromAdmin1 ? "ADMIN1" : "CALON"}
+                          </span>
+                          <span className="text-[11px] text-slate-500">
+                            {cmp.createdAt}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 font-semibold text-slate-900">{msg}</p>
+                        <div className="mt-1 text-[11px] text-slate-500">
+                          {senderLabel}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+        {!isStaffPortal && activeView === "BOOKING" && (
+          <ScheduleSection
+            lang={lang}
+            role={role}
+            candidateCategory={candidateCategory}
+            mode="BOOKING"
+            instructors={instructors}
+            enrollments={enrollments}
+            bookings={bookings}
+            loading={loading}
+            loggedInInstructorId={loggedInInstructorId}
+            enrollmentId={enrollmentId}
+            setEnrollmentId={setEnrollmentId}
+            candidateId={candidateId}
+            setCandidateId={setCandidateId}
+            registeredCandidate={registeredCandidate}
+            onBookingCreated={() => void loadData()}
+            onUpdateInstructorRating={handleUpdateInstructorRating}
+            onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
+            onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
+          />
+        )}
+
+        {!isStaffPortal && activeView === "INSTRUCTOR" && (
+          <ScheduleSection
+            lang={lang}
+            role="INSTRUCTOR"
+            candidateCategory={candidateCategory}
+            mode="INSTRUCTOR_VIEW"
+            instructors={instructors}
+            enrollments={enrollments}
+            bookings={bookings}
+            loading={loading}
+            loggedInInstructorId={loggedInInstructorId}
+            enrollmentId={enrollmentId}
+            setEnrollmentId={setEnrollmentId}
+            candidateId={candidateId}
+            setCandidateId={setCandidateId}
+            registeredCandidate={registeredCandidate}
+            onBookingCreated={() => void loadData()}
+            onUpdateInstructorRating={handleUpdateInstructorRating}
+            onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
+            onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
+          />
+        )}
+      </main>
+    </div>
   );
 }

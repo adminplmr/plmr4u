@@ -1,27 +1,16 @@
-import type { Metadata, Viewport } from "next";
+import type { Metadata } from "next";
+import { Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "PLMR4U • Pusat Latihan Memandu Rembau",
-  description:
-    "Portal Tempahan Jadual Kelas Memandu • Pusat Latihan Memandu Rembau",
-  manifest: "/manifest.json",
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "default",
-    title: "PLMR4U",
-  },
-  icons: {
-    icon: "/plmr-logo.png",
-    shortcut: "/plmr-logo.png",
-    apple: "/plmr-logo.png",
-  },
-};
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-corporate",
+});
 
-export const viewport: Viewport = {
-  themeColor: "#4f46e5",
-  width: "device-width",
-  initialScale: 1,
+export const metadata: Metadata = {
+  title: "PLMR4U | Portal Pengurusan Latihan & Jadual",
+  description: "Sistem pengurusan jadual dan latihan pusat latihan memandu.",
 };
 
 export default function RootLayout({
@@ -30,8 +19,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ms">
-      <body className="min-h-screen bg-slate-100 text-slate-900 antialiased">
+    <html lang="ms" className={plusJakartaSans.variable}>
+      <body className="bg-slate-100 font-sans text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-950">
         {children}
       </body>
     </html>

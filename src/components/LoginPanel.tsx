@@ -18,6 +18,10 @@ interface LoginPanelProps {
   clearLoginError?: () => void;
 }
 
+function normalizePhoneDigits(raw: string): string {
+  return String(raw || "").replace(/[^0-9]/g, "");
+}
+
 export function LoginPanel({
   lang,
   instructors,
@@ -30,7 +34,7 @@ export function LoginPanel({
     "CANDIDATE_PLMR" | "CANDIDATE_PARTNER" | "STAFF" | "INSTRUCTOR"
   >("CANDIDATE_PLMR");
 
-  // Calon PLMR (Baru & Sedia Ada)
+  // Calon PLMR: "NEW" = Pendaftaran Calon, "EXISTING" = Calon Sedia Ada
   const [candidateType, setCandidateType] = useState<"NEW" | "EXISTING">("EXISTING");
   const [fullName, setFullName] = useState("");
   const [shortName, setShortName] = useState("");
@@ -53,7 +57,7 @@ export function LoginPanel({
   const [staffIdInput, setStaffIdInput] = useState("");
   const [staffPasswordInput, setStaffPasswordInput] = useState("");
 
-  // Pengajar
+  // Pengajar (Hanya No. Kad Pengenalan / IC)
   const [instructorIcInput, setInstructorIcInput] = useState("");
   const [instructorPasswordInput, setInstructorPasswordInput] = useState("");
 
@@ -132,7 +136,95 @@ export function LoginPanel({
     return insertedEnr.id as string;
   }
 
-  async function syncCandidateToSupabase(params: {
+  async function verifyExistingCandidateInSupabase(params: {
+    rawIc: string;
+    rawPhone: string;
+    candidateTypeVal: "STANDARD" | "PARTNER";
+  }): Promise<{
+    id: string | null;
+    enrollmentId: string | null;
+    fullName?: string | null;
+    icNumber?: string | null;
+    phone?: string | null;
+    emergencyPhone?: string | null;
+    ldlStartDate?: string | null;
+    errorText: string | null;
+  }> {
+    const cleanIc = params.rawIc.trim();
+    const digitsIc = cleanIc.replace(/[^0-9]/g, "");
+    const lookupIc = digitsIc || cleanIc;
+    const inputPhoneDigits = normalizePhoneDigits(params.rawPhone);
+
+    if (!inputPhoneDigits || inputPhoneDigits.length < 8) {
+      return {
+        id: null,
+        enrollmentId: null,
+        errorText: isBm
+          ? "Sila masukkan No. Telefon yang didaftarkan."
+          : "Please enter your registered Phone Number.",
+      };
+    }
+
+    const { data: matchedRows, error: findErr } = await supabase
+      .from("users")
+      .select(
+        "id, ic_number, full_name, phone, emergency_phone, ldl_start_date, candidate_type"
+      )
+      .or(`ic_number.eq.${cleanIc},ic_number.eq.${lookupIc}`)
+      .eq("role", "CANDIDATE")
+      .limit(5);
+
+    if (findErr) {
+      return {
+        id: null,
+        enrollmentId: null,
+        errorText: isBm
+          ? `Gagal menyemak rekod calon di Supabase: ${findErr.message}`
+          : `Failed to check candidate record in Supabase: ${findErr.message}`,
+      };
+    }
+
+    if (!matchedRows || matchedRows.length === 0) {
+      return {
+        id: null,
+        enrollmentId: null,
+        errorText: isBm
+          ? "Akses ditolak: Rekod calon ini belum didaftarkan di Pendaftaran Calon."
+          : "Access denied: This candidate is not registered yet.",
+      };
+    }
+
+    const candidateRecord =
+      matchedRows.find(
+        (row) => !row.candidate_type || row.candidate_type === params.candidateTypeVal
+      ) || matchedRows[0];
+
+    const registeredPhoneDigits = normalizePhoneDigits(candidateRecord.phone || "");
+
+    if (!registeredPhoneDigits || registeredPhoneDigits !== inputPhoneDigits) {
+      return {
+        id: null,
+        enrollmentId: null,
+        errorText: isBm
+          ? "Akses ditolak: No. telefon ini tidak didaftarkan atau tidak sepadan dengan No. IC calon."
+          : "Access denied: This phone number is not registered or does not match this candidate's IC.",
+      };
+    }
+
+    const enrId = await ensureCandidateEnrollment(candidateRecord.id);
+    return {
+      id: candidateRecord.id as string,
+      enrollmentId: enrId,
+      fullName: (candidateRecord.full_name as string) || null,
+      icNumber: (candidateRecord.ic_number as string) || lookupIc,
+      phone: (candidateRecord.phone as string) || params.rawPhone.trim(),
+      emergencyPhone: (candidateRecord.emergency_phone as string) || null,
+      ldlStartDate: (candidateRecord.ldl_start_date as string) || null,
+      errorText: null,
+    };
+  }
+
+  async function syncNewCandidateToSupabase(params: {
     rawIc: string;
     fullNameVal?: string;
     nicknameVal?: string;
@@ -168,12 +260,14 @@ export function LoginPanel({
     if (existingRows && existingRows.length > 0) {
       const existing = existingRows[0];
       const updates: Record<string, string | null> = {};
-      if (params.fullNameVal?.trim()) updates.full_name = params.fullNameVal.trim().toUpperCase();
+      if (params.fullNameVal?.trim())
+        updates.full_name = params.fullNameVal.trim().toUpperCase();
       if (params.nicknameVal?.trim()) updates.nickname = params.nicknameVal.trim();
       if (params.phoneVal?.trim()) updates.phone = params.phoneVal.trim();
       if (params.emergencyPhoneVal?.trim())
         updates.emergency_phone = params.emergencyPhoneVal.trim();
-      if (params.ldlStartDateVal?.trim()) updates.ldl_start_date = params.ldlStartDateVal.trim();
+      if (params.ldlStartDateVal?.trim())
+        updates.ldl_start_date = params.ldlStartDateVal.trim();
 
       if (Object.keys(updates).length > 0) {
         await supabase.from("users").update(updates).eq("id", existing.id);
@@ -236,36 +330,63 @@ export function LoginPanel({
         );
         return;
       }
-    } else if (!phone.trim()) {
+
+      setSubmittingCandidate(true);
+      const synced = await syncNewCandidateToSupabase({
+        rawIc: icNumber,
+        fullNameVal: fullName,
+        nicknameVal: shortName,
+        phoneVal: phone,
+        emergencyPhoneVal: emergencyPhone,
+        ldlStartDateVal: lpdDate,
+        candidateTypeVal: "STANDARD",
+      });
+      setSubmittingCandidate(false);
+
+      if (synced.errorText) {
+        setErrorMsg(synced.errorText);
+        return;
+      }
+
+      const label = `${fullName.trim().toUpperCase()} (${icNumber.trim()}) • Calon Baru PLMR`;
+      onAuthenticated("CANDIDATE", null, "STANDARD", label, synced.id, synced.enrollmentId);
+      return;
+    }
+
+    if (!phone.trim()) {
       setErrorMsg(
-        isBm ? "Sila masukkan No. Telefon berdaftar." : "Please enter registered Phone Number."
+        isBm
+          ? "Sila masukkan No. Telefon yang didaftarkan."
+          : "Please enter your registered Phone Number."
       );
       return;
     }
 
     setSubmittingCandidate(true);
-    const synced = await syncCandidateToSupabase({
+    const verified = await verifyExistingCandidateInSupabase({
       rawIc: icNumber,
-      fullNameVal: fullName,
-      nicknameVal: shortName,
-      phoneVal: phone,
-      emergencyPhoneVal: emergencyPhone,
-      ldlStartDateVal: lpdDate,
+      rawPhone: phone,
       candidateTypeVal: "STANDARD",
     });
     setSubmittingCandidate(false);
 
-    if (synced.errorText) {
-      setErrorMsg(synced.errorText);
+    if (verified.errorText) {
+      setErrorMsg(verified.errorText);
       return;
     }
 
-    const label =
-      candidateType === "NEW"
-        ? `${fullName.trim().toUpperCase()} (${icNumber.trim()}) • Calon Baru PLMR`
-        : `${icNumber.trim()} • Calon Sedia Ada PLMR`;
+    const displayName = verified.fullName
+      ? `${verified.fullName} (${verified.icNumber || icNumber.trim()}) • Calon Sedia Ada PLMR`
+      : `${verified.icNumber || icNumber.trim()} • Calon Sedia Ada PLMR`;
 
-    onAuthenticated("CANDIDATE", null, "STANDARD", label, synced.id, synced.enrollmentId);
+    onAuthenticated(
+      "CANDIDATE",
+      null,
+      "STANDARD",
+      displayName,
+      verified.id,
+      verified.enrollmentId
+    );
   }
 
   async function handlePartnerCandidateLogin(e: React.FormEvent) {
@@ -294,37 +415,62 @@ export function LoginPanel({
         );
         return;
       }
-    } else if (!partnerPhone.trim()) {
+
+      setSubmittingCandidate(true);
+      const synced = await syncNewCandidateToSupabase({
+        rawIc: partnerCode,
+        fullNameVal: partnerFullName,
+        nicknameVal: partnerShortName,
+        phoneVal: partnerPhone,
+        emergencyPhoneVal: partnerEmergencyPhone,
+        candidateTypeVal: "PARTNER",
+      });
+      setSubmittingCandidate(false);
+
+      if (synced.errorText) {
+        setErrorMsg(synced.errorText);
+        return;
+      }
+
+      const label = `${partnerFullName.trim().toUpperCase()} (${partnerCode.trim()}) • Calon Baru Rakan Niaga`;
+      onAuthenticated("CANDIDATE", null, "PARTNER", label, synced.id, synced.enrollmentId);
+      return;
+    }
+
+    if (!partnerPhone.trim()) {
       setErrorMsg(
         isBm
-          ? "Sila masukkan No. Telefon berdaftar Calon Rakan Niaga."
-          : "Please enter registered Partner Candidate Phone Number."
+          ? "Sila masukkan No. Telefon yang didaftarkan."
+          : "Please enter your registered Phone Number."
       );
       return;
     }
 
     setSubmittingCandidate(true);
-    const synced = await syncCandidateToSupabase({
+    const verified = await verifyExistingCandidateInSupabase({
       rawIc: partnerCode,
-      fullNameVal: partnerFullName,
-      nicknameVal: partnerShortName,
-      phoneVal: partnerPhone,
-      emergencyPhoneVal: partnerEmergencyPhone,
+      rawPhone: partnerPhone,
       candidateTypeVal: "PARTNER",
     });
     setSubmittingCandidate(false);
 
-    if (synced.errorText) {
-      setErrorMsg(synced.errorText);
+    if (verified.errorText) {
+      setErrorMsg(verified.errorText);
       return;
     }
 
-    const label =
-      partnerCandidateType === "NEW"
-        ? `${partnerFullName.trim().toUpperCase()} (${partnerCode.trim()}) • Calon Baru Rakan Niaga`
-        : `${partnerCode.trim()} • Calon Sedia Ada Rakan Niaga`;
+    const displayName = verified.fullName
+      ? `${verified.fullName} (${verified.icNumber || partnerCode.trim()}) • Calon Sedia Ada Rakan Niaga`
+      : `${verified.icNumber || partnerCode.trim()} • Calon Sedia Ada Rakan Niaga`;
 
-    onAuthenticated("CANDIDATE", null, "PARTNER", label, synced.id, synced.enrollmentId);
+    onAuthenticated(
+      "CANDIDATE",
+      null,
+      "PARTNER",
+      displayName,
+      verified.id,
+      verified.enrollmentId
+    );
   }
 
   function handleStaffLogin(e: React.FormEvent) {
@@ -471,10 +617,24 @@ export function LoginPanel({
           </div>
         )}
 
-        {/* 1. CALON PLMR (BARU & SEDIA ADA) */}
+        {/* 1. CALON PLMR: PENDAFTARAN CALON (NEW) & CALON SEDIA ADA (EXISTING) */}
         {loginMode === "CANDIDATE_PLMR" && (
           <form onSubmit={handlePlmrCandidateLogin} className="mt-5 space-y-3">
             <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  resetError();
+                  setCandidateType("NEW");
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                  candidateType === "NEW"
+                    ? "bg-indigo-100 text-indigo-900"
+                    : "bg-slate-100 text-slate-600"
+                }`}
+              >
+                {isBm ? "Pendaftaran Calon" : "Candidate Registration"}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -489,120 +649,140 @@ export function LoginPanel({
               >
                 {isBm ? "Calon Sedia Ada" : "Existing Candidate"}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetError();
-                  setCandidateType("NEW");
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
-                  candidateType === "NEW"
-                    ? "bg-indigo-100 text-indigo-900"
-                    : "bg-slate-100 text-slate-600"
-                }`}
-              >
-                {isBm ? "Calon Baru" : "New Candidate"}
-              </button>
             </div>
 
-            {candidateType === "NEW" && (
+            {candidateType === "EXISTING" ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "Nama Penuh" : "Full Name"}
+                    {isBm ? "No. Kad Pengenalan (IC)" : "IC Number"}
                   </label>
                   <input
                     type="text"
-                    value={fullName}
+                    value={icNumber}
                     onChange={(e) => {
                       resetError();
-                      setFullName(e.target.value);
+                      setIcNumber(e.target.value);
                     }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="cth: 990101055123"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                   />
                 </div>
+
                 <div>
                   <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "Nama Panggilan" : "Short Name"}
+                    {isBm ? "No. Telefon" : "Phone Number"}
                   </label>
                   <input
                     type="text"
-                    value={shortName}
+                    value={phone}
                     onChange={(e) => {
                       resetError();
-                      setShortName(e.target.value);
+                      setPhone(e.target.value);
                     }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="cth: 0123456789"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                   />
                 </div>
               </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "No. Kad Pengenalan (IC)" : "IC Number"}
-                </label>
-                <input
-                  type="text"
-                  value={icNumber}
-                  onChange={(e) => {
-                    resetError();
-                    setIcNumber(e.target.value);
-                  }}
-                  placeholder="cth: 990101055123"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "No. Telefon (WhatsApp)" : "Phone Number (WhatsApp)"}
-                </label>
-                <input
-                  type="text"
-                  value={phone}
-                  onChange={(e) => {
-                    resetError();
-                    setPhone(e.target.value);
-                  }}
-                  placeholder="cth: 0123456789"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-            </div>
-
-            {candidateType === "NEW" && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "No. Telefon Kecemasan" : "Emergency Contact"}
-                  </label>
-                  <input
-                    type="text"
-                    value={emergencyPhone}
-                    onChange={(e) => {
-                      resetError();
-                      setEmergencyPhone(e.target.value);
-                    }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  />
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "Nama Penuh" : "Full Name"}
+                    </label>
+                    <input
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => {
+                        resetError();
+                        setFullName(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "Nama Panggilan" : "Short Name"}
+                    </label>
+                    <input
+                      type="text"
+                      value={shortName}
+                      onChange={(e) => {
+                        resetError();
+                        setShortName(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "Tarikh Awal Lesen L (Jika Ada)" : "Initial L Licence Date"}
-                  </label>
-                  <input
-                    type="date"
-                    value={lpdDate}
-                    onChange={(e) => {
-                      resetError();
-                      setLpdDate(e.target.value);
-                    }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  />
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "No. Kad Pengenalan (IC)" : "IC Number"}
+                    </label>
+                    <input
+                      type="text"
+                      value={icNumber}
+                      onChange={(e) => {
+                        resetError();
+                        setIcNumber(e.target.value);
+                      }}
+                      placeholder="cth: 990101055123"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "No. Telefon (WhatsApp)" : "Phone Number (WhatsApp)"}
+                    </label>
+                    <input
+                      type="text"
+                      value={phone}
+                      onChange={(e) => {
+                        resetError();
+                        setPhone(e.target.value);
+                      }}
+                      placeholder="cth: 0123456789"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
                 </div>
-              </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "No. Telefon Kecemasan" : "Emergency Contact"}
+                    </label>
+                    <input
+                      type="text"
+                      value={emergencyPhone}
+                      onChange={(e) => {
+                        resetError();
+                        setEmergencyPhone(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "Tarikh Awal Lesen L (Jika Ada)" : "Initial L Licence Date"}
+                    </label>
+                    <input
+                      type="date"
+                      value={lpdDate}
+                      onChange={(e) => {
+                        resetError();
+                        setLpdDate(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             <button
@@ -612,8 +792,8 @@ export function LoginPanel({
             >
               {submittingCandidate
                 ? isBm
-                  ? "Menyimpan rekod calon..."
-                  : "Saving candidate record..."
+                  ? "Menyemak rekod calon..."
+                  : "Checking candidate record..."
                 : isBm
                 ? "Masuk Portal Calon PLMR"
                 : "Enter PLMR Candidate Portal"}
@@ -655,87 +835,120 @@ export function LoginPanel({
               </button>
             </div>
 
-            {partnerCandidateType === "NEW" && (
+            {partnerCandidateType === "EXISTING" ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "Nama Penuh" : "Full Name"}
+                    {isBm ? "ID / No. IC Calon Rakan Niaga" : "Partner Candidate ID / IC"}
                   </label>
                   <input
                     type="text"
-                    value={partnerFullName}
+                    value={partnerCode}
                     onChange={(e) => {
                       resetError();
-                      setPartnerFullName(e.target.value);
+                      setPartnerCode(e.target.value);
                     }}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    placeholder="cth: RN-001 / 980505055112"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-700">
-                    {isBm ? "Nama Panggilan" : "Short Name"}
+                    {isBm ? "No. Telefon" : "Phone Number"}
                   </label>
                   <input
                     type="text"
-                    value={partnerShortName}
+                    value={partnerPhone}
                     onChange={(e) => {
                       resetError();
-                      setPartnerShortName(e.target.value);
+                      setPartnerPhone(e.target.value);
+                    }}
+                    placeholder="cth: 0123456789"
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "Nama Penuh" : "Full Name"}
+                    </label>
+                    <input
+                      type="text"
+                      value={partnerFullName}
+                      onChange={(e) => {
+                        resetError();
+                        setPartnerFullName(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "Nama Panggilan" : "Short Name"}
+                    </label>
+                    <input
+                      type="text"
+                      value={partnerShortName}
+                      onChange={(e) => {
+                        resetError();
+                        setPartnerShortName(e.target.value);
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "ID / No. IC Calon Rakan Niaga" : "Partner Candidate ID / IC"}
+                    </label>
+                    <input
+                      type="text"
+                      value={partnerCode}
+                      onChange={(e) => {
+                        resetError();
+                        setPartnerCode(e.target.value);
+                      }}
+                      placeholder="cth: RN-001 / 980505055112"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700">
+                      {isBm ? "No. Telefon (WhatsApp)" : "Phone Number (WhatsApp)"}
+                    </label>
+                    <input
+                      type="text"
+                      value={partnerPhone}
+                      onChange={(e) => {
+                        resetError();
+                        setPartnerPhone(e.target.value);
+                      }}
+                      placeholder="cth: 0123456789"
+                      className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isBm ? "No. Telefon Kecemasan" : "Emergency Contact"}
+                  </label>
+                  <input
+                    type="text"
+                    value={partnerEmergencyPhone}
+                    onChange={(e) => {
+                      resetError();
+                      setPartnerEmergencyPhone(e.target.value);
                     }}
                     className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
-              </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "ID / No. IC Calon Rakan Niaga" : "Partner Candidate ID / IC"}
-                </label>
-                <input
-                  type="text"
-                  value={partnerCode}
-                  onChange={(e) => {
-                    resetError();
-                    setPartnerCode(e.target.value);
-                  }}
-                  placeholder="cth: RN-001 / 980505055112"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "No. Telefon (WhatsApp)" : "Phone Number (WhatsApp)"}
-                </label>
-                <input
-                  type="text"
-                  value={partnerPhone}
-                  onChange={(e) => {
-                    resetError();
-                    setPartnerPhone(e.target.value);
-                  }}
-                  placeholder="cth: 0123456789"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-            </div>
-
-            {partnerCandidateType === "NEW" && (
-              <div>
-                <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "No. Telefon Kecemasan" : "Emergency Contact"}
-                </label>
-                <input
-                  type="text"
-                  value={partnerEmergencyPhone}
-                  onChange={(e) => {
-                    resetError();
-                    setPartnerEmergencyPhone(e.target.value);
-                  }}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
+              </>
             )}
 
             <button
@@ -745,8 +958,8 @@ export function LoginPanel({
             >
               {submittingCandidate
                 ? isBm
-                  ? "Menyimpan rekod calon..."
-                  : "Saving candidate record..."
+                  ? "Menyemak rekod calon..."
+                  : "Checking candidate record..."
                 : isBm
                 ? "Masuk Portal Calon Rakan Niaga"
                 : "Enter Partner Candidate Portal"}
@@ -754,13 +967,15 @@ export function LoginPanel({
           </form>
         )}
 
-        {/* 3. PENGAJAR */}
+        {/* 3. PENGAJAR (Hanya No. Kad Pengenalan / IC, tiada No. Telefon) */}
         {loginMode === "INSTRUCTOR" && (
           <form onSubmit={handleInstructorLogin} className="mt-5 space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "ID Pengajar (No. Kad Pengenalan)" : "Instructor ID (IC Number)"}
+                  {isBm
+                    ? "ID Pengajar (No. Kad Pengenalan)"
+                    : "Instructor ID (IC Number)"}
                 </label>
                 <input
                   type="text"
@@ -770,12 +985,14 @@ export function LoginPanel({
                     setInstructorIcInput(e.target.value);
                   }}
                   placeholder="cth: 661019045566"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-700">
-                  {isBm ? "Kata Laluan (No. Kad Pengenalan)" : "Password (IC Number)"}
+                  {isBm
+                    ? "Kata Laluan (No. Kad Pengenalan)"
+                    : "Password (IC Number)"}
                 </label>
                 <input
                   type="password"
@@ -785,7 +1002,7 @@ export function LoginPanel({
                     setInstructorPasswordInput(e.target.value);
                   }}
                   placeholder="••••••••••••"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                 />
               </div>
             </div>
@@ -813,7 +1030,7 @@ export function LoginPanel({
                     setStaffIdInput(e.target.value);
                   }}
                   placeholder="ADMIN1 / SUPERADMIN"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                 />
               </div>
               <div>
@@ -828,7 +1045,7 @@ export function LoginPanel({
                     setStaffPasswordInput(e.target.value);
                   }}
                   placeholder="••••••••"
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
                 />
               </div>
             </div>
