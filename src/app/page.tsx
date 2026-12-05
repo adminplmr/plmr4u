@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import {
   BookingRow,
+  CandidateCategory,
   CandidateComplaintItem,
   CandidateReviewItem,
   EnrollmentOption,
@@ -30,6 +31,10 @@ const LOGO_PLMR_CANDIDATES = [
   "/plmr-logo.webp",
 ];
 
+function asCandidateCategory(value: string): CandidateCategory {
+  return value as CandidateCategory;
+}
+
 const PRIMARY_CLASS_OPTIONS = [
   { value: "D", labelBm: "D (Kereta / Kenderaan)", labelEn: "D (Car / Vehicle)" },
   { value: "DA", labelBm: "DA (Kereta Automatik)", labelEn: "DA (Auto Car)" },
@@ -55,21 +60,19 @@ function getClassQuotaInfo(clsRaw: string) {
   return { total: 16, kpp02: 6, kpp03: 10 };
 }
 
-function getTodayIso(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
+function formatLocalDateIso(dateObj: Date): string {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
 }
 
-function getDaysRemaining(endIso: string): number | null {
-  if (!endIso) return null;
+function getDaysRemaining(endIso: string, todayIso: string): number | null {
+  if (!endIso || !todayIso) return null;
   const parts = endIso.split("-").map(Number);
-  if (parts.length !== 3) return null;
+  const tParts = todayIso.split("-").map(Number);
+  if (parts.length !== 3 || tParts.length !== 3) return null;
   const endDt = new Date(parts[0], parts[1] - 1, parts[2]).getTime();
-  const todayStr = getTodayIso();
-  const tParts = todayStr.split("-").map(Number);
   const todayDt = new Date(tParts[0], tParts[1] - 1, tParts[2]).getTime();
   return Math.floor((endDt - todayDt) / (1000 * 60 * 60 * 24));
 }
@@ -128,7 +131,7 @@ interface PersistedPortalSession {
   loggedInInstructorId: string | null;
   enrollmentId: string;
   candidateId: string;
-  candidateCategory: string;
+  candidateCategory: CandidateCategory;
   registeredCandidate: RegisteredCandidateSyncData | null;
   loginTab: LoginTab;
   loginIc: string;
@@ -165,13 +168,17 @@ function loadInitialPortalSession(): PersistedPortalSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PersistedPortalSession>;
     if (!parsed.role || !parsed.activeView) return null;
+    const rawCategory =
+      typeof parsed.candidateCategory === "string"
+        ? parsed.candidateCategory
+        : "CALON PLMR";
     return {
       role: parsed.role,
       activeView: parsed.activeView,
       loggedInInstructorId: parsed.loggedInInstructorId ?? null,
       enrollmentId: parsed.enrollmentId ?? "",
       candidateId: parsed.candidateId ?? "",
-      candidateCategory: parsed.candidateCategory ?? "CALON PLMR",
+      candidateCategory: asCandidateCategory(rawCategory),
       registeredCandidate: parsed.registeredCandidate ?? null,
       loginTab: parsed.loginTab ?? "CALON",
       loginIc: parsed.loginIc ?? "",
@@ -188,7 +195,10 @@ export default function HomePage() {
   const initialSession = loadInitialPortalSession();
   const [lang, setLang] = useState<Lang>("BM");
   const isBm = lang === "BM";
+  const [todayIso, setTodayIso] = useState<string>("");
   const [role, setRole] = useState<RoleType>(initialSession?.role ?? "CANDIDATE");
+  const [isAdmin1Session, setIsAdmin1Session] = useState<boolean>(false);
+
   const [activeView, setActiveView] = useState<ActivePortalView>(
     initialSession?.activeView ?? "LOGIN"
   );
@@ -241,8 +251,9 @@ export default function HomePage() {
   const [candidateId, setCandidateId] = useState<string>(
     initialSession?.candidateId ?? ""
   );
-  const [candidateCategory, setCandidateCategory] = useState<string>(
-    initialSession?.candidateCategory ?? "CALON PLMR"
+  const [candidateCategory, setCandidateCategory] = useState<CandidateCategory>(
+    () =>
+      initialSession?.candidateCategory ?? asCandidateCategory("CALON PLMR")
   );
   const [registeredCandidate, setRegisteredCandidate] =
     useState<RegisteredCandidateSyncData | null>(
@@ -267,18 +278,22 @@ export default function HomePage() {
   const [admin1ComplaintRef, setAdmin1ComplaintRef] = useState<string>("");
   const [admin1ComplaintNotice, setAdmin1ComplaintNotice] = useState<string>("");
 
+  useEffect(() => {
+    setTodayIso(formatLocalDateIso(new Date()));
+  }, []);
+
   const primaryQuota = useMemo(() => getClassQuotaInfo(primaryClass), [primaryClass]);
   const secondaryQuota = useMemo(
     () => getClassQuotaInfo(secondaryClass),
     [secondaryClass]
   );
   const primaryDaysLeft = useMemo(
-    () => getDaysRemaining(primaryLLEnd),
-    [primaryLLEnd]
+    () => getDaysRemaining(primaryLLEnd, todayIso),
+    [primaryLLEnd, todayIso]
   );
   const secondaryDaysLeft = useMemo(
-    () => getDaysRemaining(secondaryLLEnd),
-    [secondaryLLEnd]
+    () => getDaysRemaining(secondaryLLEnd, todayIso),
+    [secondaryLLEnd, todayIso]
   );
 
   useEffect(() => {
@@ -401,7 +416,8 @@ export default function HomePage() {
         return;
       }
       if (cleanStaffId === "ADMIN1" && cleanStaffPass === "ADMIN1") {
-        setRole("ADMIN1" as RoleType);
+        setRole("SUPERADMIN");
+        setIsAdmin1Session(true);
         setLoggedInInstructorId(null);
         setStaffSubTab("SCHEDULE");
         setActiveView("BOOKING");
@@ -409,6 +425,7 @@ export default function HomePage() {
       }
       if (cleanStaffId === "SUPERADMIN" && cleanStaffPass === "ADMINPASS") {
         setRole("SUPERADMIN");
+        setIsAdmin1Session(false);
         setLoggedInInstructorId(null);
         setStaffSubTab("SCHEDULE");
         setActiveView("SUPERADMIN");
@@ -441,6 +458,7 @@ export default function HomePage() {
         );
         return;
       }
+      setIsAdmin1Session(false);
       setRole("INSTRUCTOR");
       setLoggedInInstructorId(cleanInstId);
       setActiveView("INSTRUCTOR");
@@ -542,9 +560,10 @@ export default function HomePage() {
       };
     }
 
+    setIsAdmin1Session(false);
     setRole("CANDIDATE");
     setLoggedInInstructorId(null);
-    setCandidateCategory(catLabel);
+    setCandidateCategory(asCandidateCategory(catLabel));
     setCandidateId(resolvedCandidateId);
     setRegisteredCandidate({
       id: resolvedCandidateId,
@@ -571,6 +590,7 @@ export default function HomePage() {
   function handleLogout() {
     setActiveView("LOGIN");
     setRole("CANDIDATE");
+    setIsAdmin1Session(false);
     setStaffSubTab("SCHEDULE");
     setLoggedInInstructorId(null);
     setLoginError("");
@@ -615,9 +635,9 @@ export default function HomePage() {
   ) {
     const sourceTag =
       item.source ||
-      (role === "ADMIN1" || role === "ADMIN"
+      (isAdmin1Session
         ? "ADMIN1"
-        : candidateCategory || "CALON");
+        : String(candidateCategory || "CALON"));
     const rawId = String(item.candidateId || candidateId || "").trim();
     const formattedId = rawId
       ? rawId.startsWith(`[${sourceTag}]`)
@@ -683,9 +703,8 @@ export default function HomePage() {
   }, [loginTab, isBm]);
 
   const isCandidateOrPartner = loginTab === "CALON" || loginTab === "RAKAN_NIAGA";
-  const isStaffPortal =
-    activeView !== "LOGIN" &&
-    (role === "ADMIN1" || role === "ADMIN" || role === "SUPERADMIN");
+  const isStaffPortal = activeView !== "LOGIN" && role === "SUPERADMIN";
+  const isFullSuperadmin = isStaffPortal && !isAdmin1Session;
 
   return (
     <div className="min-h-screen bg-[#eef2f8] text-slate-900">
@@ -1151,10 +1170,10 @@ export default function HomePage() {
             <div className="flex items-center gap-2.5">
               <span
                 className={`rounded-lg px-3 py-1.5 text-xs font-black uppercase tracking-wider text-white ${
-                  role === "SUPERADMIN" ? "bg-indigo-700" : "bg-[#0d1326]"
+                  isFullSuperadmin ? "bg-indigo-700" : "bg-[#0d1326]"
                 }`}
               >
-                {role === "SUPERADMIN"
+                {isFullSuperadmin
                   ? isBm
                     ? "PORTAL SUPERADMIN"
                     : "SUPERADMIN PORTAL"
@@ -1163,7 +1182,7 @@ export default function HomePage() {
                   : "ADMIN PORTAL (ADMIN1)"}
               </span>
               <span className="text-xs font-semibold text-slate-600">
-                {role === "SUPERADMIN"
+                {isFullSuperadmin
                   ? isBm
                     ? "Akses penuh pengurusan jadual, pengajar, ulasan, aduan & tetapan sistem"
                     : "Full access to schedules, instructors, reviews, complaints & system settings"
@@ -1186,7 +1205,7 @@ export default function HomePage() {
                 {isBm ? "Jadual & Tempahan" : "Schedules & Bookings"}
               </button>
 
-              {role === "SUPERADMIN" && (
+              {isFullSuperadmin && (
                 <button
                   type="button"
                   onClick={() => setStaffSubTab("INSTRUCTOR_OVERVIEW")}
@@ -1200,7 +1219,7 @@ export default function HomePage() {
                 </button>
               )}
 
-              {role === "SUPERADMIN" && (
+              {isFullSuperadmin && (
                 <button
                   type="button"
                   onClick={() => setStaffSubTab("REVIEWS_COMPLAINTS")}
@@ -1219,7 +1238,7 @@ export default function HomePage() {
           </div>
         )}
 
-        {isStaffPortal && role !== "SUPERADMIN" && staffSubTab === "SCHEDULE" && (
+        {isStaffPortal && isAdmin1Session && staffSubTab === "SCHEDULE" && (
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1314,128 +1333,124 @@ export default function HomePage() {
           />
         )}
 
-        {isStaffPortal &&
-          role === "SUPERADMIN" &&
-          staffSubTab === "INSTRUCTOR_OVERVIEW" && (
-            <ScheduleSection
-              lang={lang}
-              role="INSTRUCTOR"
-              candidateCategory={candidateCategory}
-              mode="INSTRUCTOR_VIEW"
-              instructors={instructors}
-              enrollments={enrollments}
-              bookings={bookings}
-              loading={loading}
-              loggedInInstructorId={null}
-              enrollmentId={enrollmentId}
-              setEnrollmentId={setEnrollmentId}
-              candidateId={candidateId}
-              setCandidateId={setCandidateId}
-              registeredCandidate={registeredCandidate}
-              onBookingCreated={() => void loadData()}
-              onUpdateInstructorRating={handleUpdateInstructorRating}
-              onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
-              onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
-            />
-          )}
+        {isFullSuperadmin && staffSubTab === "INSTRUCTOR_OVERVIEW" && (
+          <ScheduleSection
+            lang={lang}
+            role="INSTRUCTOR"
+            candidateCategory={candidateCategory}
+            mode="INSTRUCTOR_VIEW"
+            instructors={instructors}
+            enrollments={enrollments}
+            bookings={bookings}
+            loading={loading}
+            loggedInInstructorId={null}
+            enrollmentId={enrollmentId}
+            setEnrollmentId={setEnrollmentId}
+            candidateId={candidateId}
+            setCandidateId={setCandidateId}
+            registeredCandidate={registeredCandidate}
+            onBookingCreated={() => void loadData()}
+            onUpdateInstructorRating={handleUpdateInstructorRating}
+            onAddReviewToSuperadmin={handleAddReviewToSuperadmin}
+            onAddComplaintToSuperadmin={handleAddComplaintToSuperadmin}
+          />
+        )}
 
-        {isStaffPortal &&
-          role === "SUPERADMIN" &&
-          staffSubTab === "REVIEWS_COMPLAINTS" && (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div>
-                  <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-950">
-                    {isBm
-                      ? "RINGKASAN ULASAN, ADUAN & TETAPAN SISTEM (SUPERADMIN)"
-                      : "REVIEWS, COMPLAINTS & SYSTEM SETTINGS (SUPERADMIN)"}
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-600">
-                    {isBm
-                      ? "Semakan ulasan pengajar, aduan calon & ADMIN1, dan tetapan data lokal sistem."
-                      : "Review instructor ratings, complaints from candidates & ADMIN1, and local system storage."}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetLocalStorage}
-                  className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-800 hover:bg-rose-100"
-                >
-                  {isBm ? "Reset data lokal" : "Reset local data"}
-                </button>
+        {isFullSuperadmin && staffSubTab === "REVIEWS_COMPLAINTS" && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div>
+                <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-950">
+                  {isBm
+                    ? "RINGKASAN ULASAN, ADUAN & TETAPAN SISTEM (SUPERADMIN)"
+                    : "REVIEWS, COMPLAINTS & SYSTEM SETTINGS (SUPERADMIN)"}
+                </h2>
+                <p className="mt-1 text-xs text-slate-600">
+                  {isBm
+                    ? "Semakan ulasan pengajar, aduan calon & ADMIN1, dan tetapan data lokal sistem."
+                    : "Review instructor ratings, complaints from candidates & ADMIN1, and local system storage."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleResetLocalStorage}
+                className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-800 hover:bg-rose-100"
+              >
+                {isBm ? "Reset data lokal" : "Reset local data"}
+              </button>
+            </div>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="text-xs font-extrabold uppercase text-slate-900">
+                  {isBm
+                    ? `ULASAN PENGAJAR (${reviews.length})`
+                    : `INSTRUCTOR REVIEWS (${reviews.length})`}
+                </h3>
+                {reviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between font-extrabold text-slate-900">
+                      <span>{rev.instructorName}</span>
+                      <span className="text-amber-700">★ {rev.stars}/5</span>
+                    </div>
+                    <p className="mt-1 text-slate-700">{rev.comment || "-"}</p>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      {rev.candidateId} • {rev.createdAt}
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              <div className="grid gap-5 lg:grid-cols-2">
-                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h3 className="text-xs font-extrabold uppercase text-slate-900">
-                    {isBm
-                      ? `ULASAN PENGAJAR (${reviews.length})`
-                      : `INSTRUCTOR REVIEWS (${reviews.length})`}
-                  </h3>
-                  {reviews.map((rev) => (
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 className="text-xs font-extrabold uppercase text-slate-900">
+                  {isBm
+                    ? `ADUAN CALON & ADMIN1 (${complaints.length})`
+                    : `CANDIDATE & ADMIN1 COMPLAINTS (${complaints.length})`}
+                </h3>
+                {complaints.map((cmp) => {
+                  const rec = cmp as unknown as Record<string, unknown>;
+                  const msg = String(
+                    rec.message ||
+                      rec.complaint ||
+                      rec.description ||
+                      rec.notes ||
+                      "-"
+                  );
+                  const senderLabel = String(cmp.candidateId || "-");
+                  const isFromAdmin1 = senderLabel.toUpperCase().includes("ADMIN1");
+                  return (
                     <div
-                      key={rev.id}
+                      key={cmp.id}
                       className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
                     >
-                      <div className="flex items-center justify-between font-extrabold text-slate-900">
-                        <span>{rev.instructorName}</span>
-                        <span className="text-amber-700">★ {rev.stars}/5</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-black uppercase ${
+                            isFromAdmin1
+                              ? "bg-indigo-100 text-indigo-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {isFromAdmin1 ? "ADMIN1" : "CALON"}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {cmp.createdAt}
+                        </span>
                       </div>
-                      <p className="mt-1 text-slate-700">{rev.comment || "-"}</p>
+                      <p className="mt-1.5 font-semibold text-slate-900">{msg}</p>
                       <div className="mt-1 text-[11px] text-slate-500">
-                        {rev.candidateId} • {rev.createdAt}
+                        {senderLabel}
                       </div>
                     </div>
-                  ))}
-                </div>
-
-                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h3 className="text-xs font-extrabold uppercase text-slate-900">
-                    {isBm
-                      ? `ADUAN CALON & ADMIN1 (${complaints.length})`
-                      : `CANDIDATE & ADMIN1 COMPLAINTS (${complaints.length})`}
-                  </h3>
-                  {complaints.map((cmp) => {
-                    const rec = cmp as unknown as Record<string, unknown>;
-                    const msg = String(
-                      rec.message ||
-                        rec.complaint ||
-                        rec.description ||
-                        rec.notes ||
-                        "-"
-                    );
-                    const senderLabel = String(cmp.candidateId || "-");
-                    const isFromAdmin1 = senderLabel.toUpperCase().includes("ADMIN1");
-                    return (
-                      <div
-                        key={cmp.id}
-                        className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`rounded-md px-2 py-0.5 text-[10px] font-black uppercase ${
-                              isFromAdmin1
-                                ? "bg-indigo-100 text-indigo-800"
-                                : "bg-amber-100 text-amber-800"
-                            }`}
-                          >
-                            {isFromAdmin1 ? "ADMIN1" : "CALON"}
-                          </span>
-                          <span className="text-[11px] text-slate-500">
-                            {cmp.createdAt}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 font-semibold text-slate-900">{msg}</p>
-                        <div className="mt-1 text-[11px] text-slate-500">
-                          {senderLabel}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                  );
+                })}
               </div>
             </div>
-          )}
+          </div>
+        )}
 
         {!isStaffPortal && activeView === "BOOKING" && (
           <ScheduleSection
